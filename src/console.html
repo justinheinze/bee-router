@@ -146,6 +146,7 @@
   .need { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px 12px; border-top: 1px solid var(--line); }
   .needs h2 + .need { border-top: 0; }
   .need > div { min-width: 0; }
+  .need-a { display: flex; align-items: center; gap: 4px; flex: none; }
   .need .t { font-weight: 500; overflow-wrap: anywhere; }
   .need .sub { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
   .need .sub .chip { margin-right: 4px; }
@@ -294,6 +295,7 @@
     .routing.on .ov-live { width: 100%; }
     .routing.on .ov-live button { flex: 1; }
     .need { align-items: flex-start; }
+    .need-a { flex-direction: column-reverse; align-items: stretch; }
     .tools { display: block; }
     .pills { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(var(--pad) * -1); padding: 2px var(--pad); scrollbar-width: none; }
     .pills::-webkit-scrollbar { display: none; }
@@ -882,9 +884,17 @@ const notSetUp = (d, w) => !gone(d.destination) && (w ? w.ready === false : dest
 /** An agent's run that didn't finish. The router stops counting it as a problem once its destination has left the config, and so does the page. */
 const runBad = (d) => d.status === "delivered" && d.follow in RUN_BAD && !gone(d.destination);
 
+/** Still owed: neither delivered nor given up on. */
+const owed = (d) => d.status !== "delivered" && d.status !== "dismissed";
+/** A delivery that failed for good: the two-tap button that dismisses it, by the router's name for the problem. */
+const failedKey = (key, destination) => `dismiss|failed:${key}:${destination}`;
+const GIVE_UP = "Give up on this delivery and close its alert. It isn’t sent.";
+
 /** How one delivery stands: [tone, icon, words]. */
 function deliveryState(d, w) {
   if (d.status === "failed") return ["bad", "alert", errorText(d) || "Couldn’t be delivered"];
+  // Given up on from here, or its file deleted by hand: what went wrong stays on the line, but it is no longer a problem.
+  if (d.status === "dismissed") return ["quiet", "result", `${errorText(d) || "Couldn’t be delivered"} · dismissed`];
   if (d.status !== "delivered") {
     if (gone(d.destination)) return ["warn", "clock", "Waiting: it isn’t in the config file any more"];
     if (notSetUp(d, w)) return ["quiet", "clock", "Waiting until it’s set up"];
@@ -922,10 +932,12 @@ function renderNeeds() {
     const id = `${f.destination}|${f.key}`, error = errorText(f), lost = gone(f.destination);
     const p = (last.status?.problems ?? []).find((p) => p.key === `failed:${f.key}:${f.destination}`);
     const told = p?.alerted ? ` Alert sent${p.alert ? ` (${esc(p.alert)})` : ""}.` : "";
+    const k = failedKey(f.key, f.destination);
+    const drop = `<button type="button" class="link ${armed === k ? "armed" : ""}" data-arm="${esc(k)}" data-fk="need:${esc(k)}" title="${GIVE_UP}" ${busy.has(k) ? "disabled" : ""}>${busy.has(k) ? "Dismissing…" : armed === k ? "Tap again" : "Dismiss"}</button>`;
     return `<div class="need">
       <div><div class="t">${esc(nameOf(f))}</div>
-        <div class="sub">${routeChip(x?.route)}<b>${esc(f.destination)}</b> ${error ? esc(sentence(error)) : `gave up. <a href="#settings/log">The log says why</a>.`}${tries ? ` Tried ${plural(tries, "time")}.` : ""}${told} ${lost ? "It isn’t in the config file any more: put it back to retry." : "Retry once it’s fixed."}</div></div>
-      ${lost ? "" : `<button type="button" data-act="retry" data-dest="${esc(f.destination)}" data-key="${esc(f.key)}" data-fk="retry:${esc(id)}" ${busy.has(`retry:${id}`) ? "disabled" : ""}>Retry</button>`}
+        <div class="sub">${routeChip(x?.route)}<b>${esc(f.destination)}</b> ${error ? esc(sentence(error)) : `gave up. <a href="#settings/log">The log says why</a>.`}${tries ? ` Tried ${plural(tries, "time")}.` : ""}${told} ${lost ? "It isn’t in the config file any more: put it back to retry, or dismiss it." : "Retry once it’s fixed, or dismiss it."}</div></div>
+      <div class="need-a">${drop}${lost ? "" : `<button type="button" data-act="retry" data-dest="${esc(f.destination)}" data-key="${esc(f.key)}" data-fk="retry:${esc(id)}" ${busy.has(`retry:${id}`) ? "disabled" : ""}>Retry</button>`}</div>
     </div>`;
   }).join("")}</div>` : "");
 }
@@ -936,8 +948,9 @@ function statusOf(x, wmap) {
   const run = x.deliveries.find(runBad);
   if (run) return ["bad", RUN_BAD[run.follow]];
   if (x.status === "skipped") return ["muted", "Skipped"];
+  if (x.status === "dismissed") return ["muted", "Not delivered"];
   if (x.status === "waiting") {
-    const open = x.deliveries.filter((d) => d.status !== "delivered").map((d) => [d, wmap.get(`${d.destination}/${x.key}`)]);
+    const open = x.deliveries.filter(owed).map((d) => [d, wmap.get(`${d.destination}/${x.key}`)]);
     if (open.length && open.every(([d, w]) => notSetUp(d, w))) return ["muted", "Waiting for setup"];
     if (open.some(([d]) => gone(d.destination))) return ["warn", "Waiting"];
     const retryAt = open.map(([, w]) => w?.retryAt).filter(Boolean).sort()[0];
@@ -950,7 +963,7 @@ function statusOf(x, wmap) {
 /** True unless a delivery of it is on its way right now: sending again would cross it. */
 function settled(x, wmap) {
   if (x.status !== "waiting") return true;
-  return x.deliveries.filter((d) => d.status !== "delivered").every((d) => {
+  return x.deliveries.filter(owed).every((d) => {
     const w = wmap.get(`${d.destination}/${x.key}`);
     return gone(d.destination) || notSetUp(d, w) || Boolean(w?.retryAt) || hasProblem(`dest:${d.destination}`);
   });
@@ -961,7 +974,7 @@ function wentHtml(x, wmap) {
   return `<div class="went">${x.deliveries.map((d) => {
     const w = wmap.get(`${d.destination}/${x.key}`);
     const state = d.status === "delivered" ? `delivered ${stamp(d.at)}`
-      : d.status === "failed" ? `gave up${d.at ? ` ${stamp(d.at)}` : ""}`
+      : d.status === "failed" || d.status === "dismissed" ? `gave up${d.at ? ` ${stamp(d.at)}` : ""}${d.status === "dismissed" ? ", dismissed" : ""}`
         : `waiting${w?.queuedAt ? ` since ${stamp(w.queuedAt)}` : ""}`;
     const file = d.link && !isWeb(d.link) ? d.link : "";   // a path on the router's machine, not something to open from here
     const detail = file && String(d.detail ?? "").includes(file.split(/[\\/]/).pop()) ? "" : d.detail;
@@ -979,11 +992,14 @@ function sendHtml(x, wmap) {
   }).join("");
   // An agent's run that didn't finish stays an open problem until the item is sent again or the problem is dismissed.
   const unfinished = x.deliveries.filter((d) => runBad(d) && hasProblem(`run:${x.key}:${d.destination}`));
-  const dismiss = unfinished.map((d) => {
-    const k = `dismiss|run:${x.key}:${d.destination}`;
-    const label = busy.has(k) ? "Dismissing…" : armed === k ? "Tap again to dismiss" : unfinished.length > 1 ? `Dismiss ${d.destination}` : "Dismiss";
-    return `<button type="button" class="link ${armed === k ? "armed" : ""}" data-arm="${esc(k)}" data-fk="${esc(k)}" title="Stop showing this as a problem and close its alert. Nothing is sent again." ${busy.has(k) ? "disabled" : ""}>${esc(label)}</button>`;
-  }).join("");
+  const gaveUp = x.deliveries.filter((d) => d.status === "failed");
+  const several = unfinished.length + gaveUp.length > 1;
+  const dismissButton = (k, d, title) => {
+    const label = busy.has(k) ? "Dismissing…" : armed === k ? "Tap again to dismiss" : several ? `Dismiss ${d.destination}` : "Dismiss";
+    return `<button type="button" class="link ${armed === k ? "armed" : ""}" data-arm="${esc(k)}" data-fk="${esc(k)}" title="${title}" ${busy.has(k) ? "disabled" : ""}>${esc(label)}</button>`;
+  };
+  const dismiss = unfinished.map((d) => dismissButton(`dismiss|run:${x.key}:${d.destination}`, d, "Stop showing this as a problem and close its alert. Nothing is sent again.")).join("")
+    + gaveUp.map((d) => dismissButton(failedKey(x.key, d.destination), d, GIVE_UP)).join("");
   const canMove = x.type === "conversation" && routes().length && settled(x, wmap);
   if (!canMove) return retry || dismiss ? `<div class="sendto">${retry ? "<span>Try again</span>" : ""}${retry}${dismiss}</div>` : "";
   const kind = sendKind.has(x.key) ? sendKind.get(x.key) : x.kind ?? "";
@@ -1147,7 +1163,7 @@ function arm(key) {
   armTimer = setTimeout(() => { armed = null; repaintArmed(); }, 5000);
   repaintArmed();
 }
-function repaintArmed() { if (last) renderFeed(); if (config) renderLists(); }
+function repaintArmed() { if (last) { renderNeeds(); renderFeed(); } if (config) renderLists(); }
 
 async function runArmed(key) {
   clearTimeout(armTimer);
@@ -1167,7 +1183,7 @@ async function runArmed(key) {
     await refresh();
   } else if (what === "dismiss") {
     const alerted = (last?.status?.problems ?? []).find((p) => p.key === a)?.alerted;
-    busy.add(key); renderFeed();
+    busy.add(key); renderNeeds(); renderFeed();
     try {
       await api("POST", "/api/dismiss", { key: a });
       toast(`Dismissed.${alerted ? " Its alert closes too." : ""}`);

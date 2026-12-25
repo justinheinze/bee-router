@@ -469,7 +469,7 @@ export function createRouter(loaded, {
               log(`${tag(key)} moved aside after ${n} attempts at ${name}: ${message}`);
               const title = rec?.title || tag(key);
               problem(`failed:${key}:${name}`, `couldn't deliver "${String(title).slice(0, 60)}" to ${name}`,
-                `${tag(key)} failed ${n} times at ${name} (${labelOf(name)}). Last error: ${message}\n\nOpen the console and press Retry once it's fixed: ${consoleUrl()}`, { now: true });
+                `${tag(key)} failed ${n} times at ${name} (${labelOf(name)}). Last error: ${message}\n\nOpen the console to retry it once that's fixed, or to dismiss it: ${consoleUrl()}`, { now: true });
             }
           }
         }
@@ -550,12 +550,37 @@ export function createRouter(loaded, {
 
   // ---------------------------------------------------------------- console actions
 
+  /** A delivery that failed for good is given up on: nobody is owed it any more. */
+  function giveUp(key, name) {
+    delete state.attempts[`${name}/${key}`];
+    delete state.retryAfter[`${name}/${key}`];
+    const del = state.items[key]?.to?.[name];
+    if (del?.status === "failed") state.items[key].to[name] = { ...del, status: "dismissed" };
+  }
+
   /**
-   * "I've dealt with it": ends the problem about a run that didn't finish, and closes its alert,
-   * without sending the item again. What happened stays on the item; it just isn't an open problem.
+   * "I've dealt with it": ends a problem and closes its alert, without sending the item again.
+   * What happened stays on the item; it just isn't an open problem.
+   *   run:<key>:<destination>     an agent's run that didn't finish
+   *   failed:<key>:<destination>  a delivery that failed for good: its file goes, so it can't be
+   *                               retried later. The same as deleting the file by hand.
    */
   function dismiss(problemKey) {
     problemKey = String(problemKey ?? "");
+    const failed = problemKey.match(/^failed:([A-Za-z0-9_-]+):([A-Za-z0-9][A-Za-z0-9 _.-]{0,39})$/);
+    if (failed) {
+      const [, key, name] = failed;
+      const file = join(paths.failed, name, `${key}.json`);
+      if (!existsSync(file)) throw new Error("Not a problem that can be dismissed");
+      unlinkSync(file);
+      giveUp(key, name);
+      saveState();
+      journal({ key, destination: name, status: "dismissed" });
+      clearProblem(problemKey);
+      log(`${tag(key)}: the delivery to ${name} that failed was dismissed from the console; it won't be sent`);
+      checkAlerts().catch((e) => log(`alerts couldn't be checked: ${e.message}`));
+      return;
+    }
     const m = problemKey.match(/^run:(.+):([^:]+)$/);
     const del = m ? state.items[m[1]]?.to?.[m[2]] : null;
     if (!del?.follow || !state.problems[problemKey]) throw new Error("Not a problem that can be dismissed");
@@ -930,7 +955,7 @@ export function createRouter(loaded, {
     for (const [key, rec] of Object.entries(state.items)) {
       const t = Date.parse(rec.startedAt ?? rec.at ?? "");
       if (!(t < horizon)) continue;
-      if (Object.values(rec.to ?? {}).some((d) => d.status !== "delivered")) continue;   // still owed somewhere
+      if (Object.values(rec.to ?? {}).some((d) => d.status !== "delivered" && d.status !== "dismissed")) continue;   // still owed somewhere
       delete state.items[key];
       changed = true;
     }
@@ -1016,6 +1041,7 @@ export function createRouter(loaded, {
    * The "couldn't deliver" problems are the files in failed/: one each, and no others. So a file put
    * there or taken away by hand is noticed, and a state file from before problems were kept is filled in.
    * A file moved back to queue/ by hand is a retry, like the console's button: it gets all its tries again.
+   * One deleted by hand is given up on, like the console's Dismiss.
    */
   function syncFailed() {
     const there = new Set();
@@ -1027,7 +1053,7 @@ export function createRouter(loaded, {
         if (state.problems[pk]) continue;
         const title = state.items[key]?.title || tag(key);
         problem(pk, `couldn't deliver "${String(title).slice(0, 60)}" to ${name}`,
-          `${tag(key)} failed ${cfg.delivery.maxAttempts} times at ${name}; the router's log says why. Press Retry in the console once it's fixed: ${consoleUrl()}`, { now: true });
+          `${tag(key)} failed ${cfg.delivery.maxAttempts} times at ${name}; the router's log says why. Open the console to retry it once that's fixed, or to dismiss it: ${consoleUrl()}`, { now: true });
       }
     }
     for (const k of Object.keys(state.problems)) {
@@ -1040,6 +1066,10 @@ export function createRouter(loaded, {
         const del = state.items[key]?.to?.[name];
         if (del?.status === "failed") state.items[key].to[name] = { status: "waiting", queuedAt: del.queuedAt ?? new Date(now()).toISOString() };
         log(`${tag(key)} was put back in the queue for ${name} by hand: retrying`);
+      } else if (m && state.items[m[1]]?.to?.[m[2]]?.status === "failed") {
+        giveUp(m[1], m[2]);
+        journal({ key: m[1], destination: m[2], status: "dismissed", byHand: true });
+        log(`${tag(m[1])}: its file for ${m[2]} was taken away by hand; it won't be sent there`);
       }
       clearProblem(k);
     }
@@ -1295,7 +1325,8 @@ export function createRouter(loaded, {
       let st;
       if (d.skipped) st = "skipped";
       else if (deliveries.some((x) => x.status === "failed")) st = "failed";
-      else if (deliveries.some((x) => x.status !== "delivered")) st = "waiting";
+      else if (deliveries.some((x) => x.status !== "delivered" && x.status !== "dismissed")) st = "waiting";
+      else if (deliveries.length && deliveries.every((x) => x.status === "dismissed")) st = "dismissed";   // it reached nobody, and that was accepted
       else st = "delivered";
       const done = deliveries.filter((x) => x.status === "delivered").map((x) => x.at).sort();
       return {

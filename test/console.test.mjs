@@ -309,8 +309,8 @@ test("a failed delivery can be retried from the page", async () => {
 
     assert.equal((await write(s.port, "/api/retry", { destination: "agent", key: "conversation-9999" })).status, 400);
     assert.equal((await write(s.port, "/api/retry", { destination: "agent", key: "../../state" })).status, 400);
-    // Only a run that didn't finish can be dismissed; a failed delivery is retried or sent again.
-    const no = await write(s.port, "/api/dismiss", { key: "failed:conversation-6401:agent" });
+    // What isn't an open problem can't be dismissed.
+    const no = await write(s.port, "/api/dismiss", { key: "failed:conversation-9999:agent" });
     assert.equal(no.status, 400);
     assert.match(no.json.error, /Not a problem that can be dismissed/);
     assert.equal((await write(s.port, "/api/dismiss", {})).status, 400);
@@ -318,6 +318,40 @@ test("a failed delivery can be retried from the page", async () => {
     assert.equal((await write(s.port, "/api/retry", { destination: "agent", key: "conversation-6401" })).status, 200);
     await until(() => s.router.snapshot().activity[0].status === "delivered", { what: "the retry" });
     assert.deepEqual(readdirSync(join(s.p.dir, "data", "failed", "agent")), []);
+  } finally { await s.cleanup(); }
+});
+
+test("a failed delivery can be dismissed from the page: it isn't sent, and its alert closes", async () => {
+  const s = await setup({ change: (c) => { c.delivery = { maxAttempts: 1 }; } });
+  try {
+    s.agent.respond(() => ({ status: 400, body: "no thanks" }));
+    s.record({ id: 6451, short_summary: "Dinner plans" });
+    await s.router.once();
+    await until(() => s.pager.requests.length === 1, { what: "the alert" });
+    assert.equal(s.pager.requests[0].json.status, "open");
+
+    assert.equal((await write(s.port, "/api/dismiss", { key: "failed:conversation-6451:agent" })).status, 200);
+    const status = (await call(s.port, { path: "/api/status" })).json;
+    assert.deepEqual(status.failed, []);
+    assert.deepEqual(status.status.problems, []);
+    const row = status.activity.find((a) => a.id === "6451");
+    assert.equal(row.status, "dismissed");
+    assert.deepEqual(row.deliveries.map((d) => [d.destination, d.status]), [["agent", "dismissed"]]);
+    assert.match(row.deliveries[0].error, /answered 400: no thanks/);
+    assert.deepEqual(readdirSync(join(s.p.dir, "data", "failed", "agent")), []);
+    await until(() => s.pager.requests.length === 2, { what: "the alert to close" });
+    assert.deepEqual([s.pager.requests[1].json.status, s.pager.requests[1].json.ref], ["resolved", "PAGE-1"]);
+    assert.equal(s.agent.requests.length, 1, "nothing was sent again");
+
+    // Once is enough, and there is nothing left to retry.
+    assert.equal((await write(s.port, "/api/dismiss", { key: "failed:conversation-6451:agent" })).status, 400);
+    assert.equal((await write(s.port, "/api/retry", { destination: "agent", key: "conversation-6451" })).status, 400);
+    // Like every write, it takes the page's own header.
+    s.record({ id: 6452, short_summary: "Lunch plans" });
+    await s.router.once();
+    const bare = await call(s.port, { method: "POST", path: "/api/dismiss", body: { key: "failed:conversation-6452:agent" }, headers: { "Content-Type": "application/json" } });
+    assert.equal(bare.status, 403);
+    assert.equal(readdirSync(join(s.p.dir, "data", "failed", "agent")).length, 1);
   } finally { await s.cleanup(); }
 });
 

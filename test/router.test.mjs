@@ -471,6 +471,60 @@ test("from the console: send a conversation again, or move it to another route",
   } finally { await s.cleanup(); }
 });
 
+test("a delivery that failed for good can be given up on: dismissed from the console, or its file deleted by hand", async () => {
+  const s = await setup({ change: (c) => { c.delivery = { maxAttempts: 1 }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.docs.respond(() => ({ body: { ok: false, error: "no" } }));
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5090 }));
+    s.record(said("Bee work. Notes from the review with the team.", { id: 5091 }));
+    await r.once();
+    assert.deepEqual(r.snapshot().failed.map((f) => f.key).sort(), [key(5090), key(5091)]);
+    assert.deepEqual(r.snapshot().status.problems.map((p) => p.key).sort(), ["failed:conversation-5090:docs", "failed:conversation-5091:docs"]);
+    const file = (id) => join(s.p.dir, "data", "failed", "docs", `${key(id)}.json`);
+
+    // What isn't a failed delivery is refused, and nothing outside the failed folder can be named.
+    for (const bad of ["failed:conversation-9999:docs", "failed:conversation-5090:agent", "failed:../../state:docs", "failed:conversation-5090:../docs", "failed:conversation-5090:", "nonsense"]) {
+      assert.throws(() => r.dismiss(bad), /Not a problem that can be dismissed/, bad);
+    }
+    assert.ok(existsSync(file(5090)) && existsSync(file(5091)));
+
+    r.dismiss("failed:conversation-5090:docs");
+    let snap = r.snapshot();
+    assert.deepEqual(snap.failed.map((f) => f.key), [key(5091)]);
+    assert.deepEqual(snap.status.problems.map((p) => p.key), ["failed:conversation-5091:docs"]);
+    let row = snap.activity.find((a) => a.id === "5090");
+    assert.equal(row.status, "dismissed");
+    assert.deepEqual(row.deliveries.map((d) => [d.destination, d.status, Boolean(d.error)]), [["docs", "dismissed", true]]);   // what went wrong stays on the line
+    assert.equal(existsSync(file(5090)), false);
+    assert.deepEqual([journal(s.p).at(-1).key, journal(s.p).at(-1).destination, journal(s.p).at(-1).status], [key(5090), "docs", "dismissed"]);
+    assert.throws(() => r.retry("docs", key(5090)), /Not a failed delivery/);                     // it is gone for good
+    assert.throws(() => r.dismiss("failed:conversation-5090:docs"), /Not a problem that can be dismissed/);
+
+    // Deleting the file by hand is the same.
+    rmSync(file(5091));
+    await r.once();
+    snap = r.snapshot();
+    assert.deepEqual(snap.failed, []);
+    assert.deepEqual(snap.status.problems, []);
+    row = snap.activity.find((a) => a.id === "5091");
+    assert.deepEqual([row.status, row.deliveries[0].status], ["dismissed", "dismissed"]);
+    assert.equal(journal(s.p).at(-1).byHand, true);
+    assert.equal(s.docs.requests.length, 2);                                                       // nothing was sent again
+
+    // It can still be sent by hand.
+    s.docs.respond(() => ({ body: { ok: true, url: "https://docs.example.com/d/3" } }));
+    await r.resend("5090", "Work");
+    await until(() => r.state().items[key(5090)].to.docs.status === "delivered");
+
+    // One that reached nobody isn't kept for ever: it leaves with the rest of the history.
+    s.clock.t += 91 * 86_400_000;
+    await r.once();
+    assert.equal(r.state().items[key(5091)], undefined);
+  } finally { await s.cleanup(); }
+});
+
 test("sending again replaces a copy that is still waiting or failed", async () => {
   const s = await setup({ change: (c) => { c.delivery = { maxAttempts: 1 }; return c; } });
   try {

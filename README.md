@@ -491,10 +491,11 @@ of the exact body with your secret. Other schemes, for receivers that already ch
 - **Down** (no answer, `429`, `5xx`, a program that isn't installed, exit code 75): the items wait
   and are sent when it is back. No retry is used, however long it takes.
 - **Refused** (any other error): tried again after about 1, 2, 5 and 15 minutes (`delivery.backoffSeconds`).
-  After `delivery.maxAttempts` (5) the item is set aside. It shows in the console with a Retry
-  button, and an alert goes out at once. With no console, moving its file from
+  After `delivery.maxAttempts` (5) the item is set aside, and an alert goes out at once. The
+  console shows it with two buttons: Retry sends it again with all its tries, and Dismiss gives up
+  on it (it isn't sent, and its alert closes). With no console, moving its file from
   `data/failed/<destination>/` back to `data/queue/<destination>/` is the same retry, and deleting
-  the file gives up on it.
+  the file is the same dismissal.
 - **Not set up** (a `${SETTING}` is missing): the items wait until it is.
 - **Stopped while sending** (Ctrl-C, or the service being stopped or restarted): the delivery under
   way gets up to ten seconds to finish and be recorded, so it isn't sent again at the next start.
