@@ -1,6 +1,6 @@
 # Worker Bee
 
-[Documentation](https://justinheinze.github.io/bee-router/) · [Recipes](#recipes) · [CLI reference](#commands)
+[Documentation](https://justinheinze.github.io/bee-router/) · [Recipes](#recipes) · [CLI reference](#commands) · [MIT License](LICENSE)
 
 Sends what your [Bee](https://www.bee.computer) wearable records where it belongs.
 
@@ -32,12 +32,10 @@ Worker Bee saves your Bee conversations as notes or sends them to a webhook or a
 
 ### Install Worker Bee
 
-Open a terminal on a Mac or Linux computer with Git and Node.js 22 or newer. The command you’ll use is `bee-router`.
+Open a terminal on a Mac or Linux computer with Node.js 22 or newer. The command you’ll use is `bee-router`.
 
 ```sh
-git clone https://github.com/justinheinze/bee-router.git
-cd bee-router
-npm link
+npm install -g github:justinheinze/bee-router
 ```
 
 ### Save a sample note

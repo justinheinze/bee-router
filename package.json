@@ -13,7 +13,8 @@
     "examples",
     "samples",
     "recipes",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
@@ -39,6 +40,5 @@
   "bugs": {
     "url": "https://github.com/justinheinze/bee-router/issues"
   },
-  "license": "UNLICENSED",
-  "private": true
+  "license": "MIT"
 }
