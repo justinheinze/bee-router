@@ -581,8 +581,7 @@ it. [recipes/alerts.md](recipes/alerts.md) has ntfy, Slack and a task list.
 `http://localhost:4747` while the router runs. What happened to each item and why, what is
 waiting or failed, send again or move to another route, a pause, and the rules: tags, schedules
 and which of two that overlap wins, places, and the numbers (among them how often a refused
-delivery is tried again, and how long a problem lasts before an alert). Destinations and secrets
-are not shown and can't be changed there.
+delivery is tried again, and how long a problem lasts before an alert). Open **Settings → Config** to review routes and edit the configuration.
 
 Opening an item shows what it holds: a conversation's summary and transcript, a todo, a voice
 note with what Bee heard and what it answered, a daily summary, a fact. The console asks Bee for
@@ -609,6 +608,65 @@ and tell the router the name it will be reached by:
 | `url` | The address to put in alerts, when it isn't `https://<the first allowed host>` |
 | `quick` | Buttons for "send everything here for a while". Default: one per route |
 
+### Edit the configuration
+
+Open **Settings → Config** to see how routes connect to destinations. To change the JSON, open the
+console on localhost or over private HTTPS. On the machine running Worker Bee, run this command
+from the config folder, or specify the same `--config` file the router uses.
+
+```sh
+bee-router config-key
+```
+
+Paste the key into **Unlock**. Keep it out of chats and URLs. It grants owner access for 30 minutes
+or until the router restarts. The editor shows the JSON file, including any credentials written
+literally in it. Use `${NAME}` references and keep the values in `.env`. The editor never expands them.
+
+1. Edit the JSON and select **Review changes**. Worker Bee checks the schema and routing rules, lists missing settings, and shows the old and new values. This step sends no recordings.
+2. Check which destinations will receive private data and which programs will run. Changes to a destination can also affect its queue. Select **Apply changes** to save and update the running router.
+3. To undo the last editor or MCP save, select **Preview previous version** and review the changes before applying. Worker Bee keeps one backup in the data folder. **Lock editor** clears the draft and key from this page.
+
+If another tab or agent saves first, copy any edits you want to keep before selecting **Reload**.
+A hand edit on disk requires a router reload. Change `dataDir`, `bee.command` and the console’s
+network settings on disk and restart the service.
+
+### Configure Worker Bee from an MCP client
+
+Worker Bee can act as a local MCP server for configuration. A [destination that calls an MCP tool](#mcp)
+works in the other direction and delivers items. This server has no tools for reading recordings or
+sending deliveries.
+
+Start Worker Bee with its console enabled on the default loopback address. Add this entry to your
+client on the same machine, replacing the path with the absolute path to the active config.
+
+```json
+{
+  "mcpServers": {
+    "worker-bee": {
+      "command": "bee-router",
+      "args": ["mcp", "--config", "/path/to/bee-router.json"]
+    }
+  }
+}
+```
+
+For another machine, use `ssh` as the command and
+`["-T", "your-host", "bee-router", "mcp", "--config", "/path/to/bee-router.json"]` as the arguments.
+The server speaks MCP over standard input and output. It opens no additional network port.
+
+Try asking your agent to **propose skipping conversations shorter than 30 words**.
+
+- `worker_bee_get_config` reads routing rules, including descriptions and saved places, plus destination types and setting names. It omits destination addresses, headers, program arguments and environment values. Use a client you trust with your routing information.
+- `worker_bee_schema` returns the JSON Schema for the configuration file.
+- `worker_bee_preview_config` takes the returned `version` as `base` and an `edits` list. Each entry sets a field, such as `{"path":["rules","minWords"],"value":30}`, or removes one with `"remove":true`. Replace lists as a whole. To set a fallback that skips, use `"value":null`.
+- Review the proposal in **Settings → Config**. You can dismiss it without saving. The router keeps one pending proposal in memory for up to 30 minutes. A new proposal replaces it. Saving, reloading or restarting clears it.
+
+By default the agent cannot apply changes. Adding `--allow-write` to the server arguments also
+enables `worker_bee_apply_config`, which takes the same `base` and the proposal’s `id`. Give this
+option only to agents you trust with the machine. It permits adding programs and redirecting
+recordings without console approval. Keep credentials out of tool arguments.
+
+
 ## Commands
 
 ```
@@ -620,6 +678,8 @@ bee-router dry-run [n]      where the latest n conversations would go (5). Sends
 bee-router test <file>      what one saved item would send. --sample [type], --deliver, --to, --route, --kind, --full, --json
 bee-router send <id>        send one Bee conversation now, once. --route, --kind, --to
 bee-router status           what is waiting, what failed or is wrong, the latest deliveries. --json
+bee-router config-key       print a temporary key for the JSON editor
+bee-router mcp              serve configuration tools on stdio. --allow-write enables direct saves
 bee-router alert-test       send a test alert and close it again
 bee-router service install | uninstall | status | print     --name <name>, --no-start
 ```
@@ -646,10 +706,11 @@ data/state.json                      what has been handled, the console's overri
 data/queue/<destination>/<key>.json  an item waiting to be delivered there
 data/failed/<destination>/<key>.json one that was set aside
 data/deliveries.jsonl                one line per delivery, retry and failure
-data/router.lock                     held while a router runs: one router per data folder
+data/config.previous.json            previous config before the last full editor or MCP save
+data/router.lock                     process ID and private editor key while the router is running
 ```
 
-Queued items hold transcripts. The folder is created for you only (0700).
+Queued items hold transcripts. Keep the whole data folder private, including the lock and backup.\nWorker Bee creates the folder for you only (0700).
 
 ## Before you point it at something
 

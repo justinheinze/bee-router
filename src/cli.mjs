@@ -3,6 +3,8 @@
 import { existsSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { accessFor } from "./editor.mjs";
+import { serveMcp } from "./config-mcp.mjs";
 import { VERSION } from "./version.mjs";
 import { locateConfig, loadConfig, normalize, inspect, CONFIG_NAME } from "./config.mjs";
 import { createRouter } from "./router.mjs";
@@ -31,7 +33,7 @@ Usage: bee-router [command] [options]
   send <id>            send one Bee conversation now, once. --route and --kind say where
                        (otherwise the rules decide); --to sends it to one destination only
   status               what is waiting, what failed or is wrong, the latest deliveries
-  alert-test           send a test alert and close it again
+  config-key           print a private 30-minute key for Settings → Config\n  mcp                  serve config tools on stdio. --allow-write also lets agents apply proposals\n  alert-test           send a test alert and close it again
   service install      run it in the background and at every login
   service uninstall | status | print
   version, help
@@ -53,7 +55,7 @@ The README has the config reference and recipes for n8n, Zapier, Make, Google Dr
 const STOP_WAIT_MS = 10_000;
 
 const VALUE_FLAGS = new Set(["config", "to", "route", "kind", "name", "node", "example"]);
-const BOOL_FLAGS = new Set(["backfill", "no-console", "json", "full", "quiet", "deliver", "sample", "force", "list", "no-start", "help", "version"]);
+const BOOL_FLAGS = new Set(["allow-write", "backfill", "no-console", "json", "full", "quiet", "deliver", "sample", "force", "list", "no-start", "help", "version"]);
 
 export function parseArgs(argv) {
   const flags = {}, rest = [];
@@ -71,6 +73,7 @@ export function parseArgs(argv) {
       if (v == null || v === "") throw new UsageError(`--${name} needs a value`);
       flags[name] = v;
     } else if (BOOL_FLAGS.has(name)) {
+      if (name === "allow-write" && eq >= 0) throw new UsageError("Use --allow-write by itself to enable writes, or omit it.");
       flags[name] = true;
     } else {
       throw new UsageError(`There is no option --${name}. Run "bee-router help" for the list.`);
@@ -109,6 +112,13 @@ export async function main(argv, { out = (s = "") => process.stdout.write(`${s}\
         out(HELP);
         return 0;
 
+      case "config-key":
+        out(accessFor(load({ warnings: false }), "owner").token);
+        return 0;
+      case "mcp":
+        if (rest.length !== 1) throw new UsageError("Use bee-router mcp [--config <file>] [--allow-write]");
+        await serveMcp(load({ warnings: false }), Boolean(flags["allow-write"]));
+        return 0;
       case "version":
         out(VERSION);
         return 0;

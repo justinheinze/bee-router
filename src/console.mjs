@@ -7,7 +7,7 @@
 //   - The Host header must be the console's own, which stops DNS rebinding.
 //   - A change needs the X-Bee-Console header and a JSON body, which a page on another site can't
 //     send without the browser first asking, and the console never answers that question with yes.
-//   - It never serves a destination's settings: no addresses, no headers, no secrets.
+//   - Full config access requires a separate owner key. Normal requests get only the limited view.
 //   - The page's script runs under a one-time nonce, so text from a conversation can't run as code.
 
 import { createServer } from "node:http";
@@ -105,6 +105,12 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
       }
       const origin = req.headers.origin;
       if (origin && !allowed.has(String(origin).replace(/^https?:\/\//i, "").toLowerCase())) return send(403, { error: "Wrong origin" });
+      if (path === "/api/editor" && req.method === "POST") {
+        const input = await readBody(req);
+        const role = router.editor.authorize(req.headers["x-worker-bee-key"]);
+        if (!role) return send(401, { error: "Invalid or expired key. Run bee-router config-key again." });
+        return send(200, router.editor.request(role, input));
+      }
       const body = await readBody(req);
 
       if (req.method === "PUT" && path === "/api/config") return send(200, router.updateConfig(body));
@@ -144,6 +150,7 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
     server.listen(port, host, () => {
       const actual = server.address()?.port ?? port;
       allow(actual);
+      router.consoleReady(host, actual);
       router.log(`console at http://${host === "127.0.0.1" ? "localhost" : host}:${actual}`);
       resolve(actual);
     });
@@ -171,9 +178,10 @@ function wrongHost(host) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0, data = "", over = false;
+    req.setEncoding("utf8");
     req.on("data", (d) => {
       if (over) return;
-      size += d.length;
+      size += Buffer.byteLength(d);
       if (size > 256 * 1024) { over = true; data = ""; reject(Object.assign(new Error("Too large"), { tooLarge: true })); return; }
       data += d;
     });

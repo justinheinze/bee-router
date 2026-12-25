@@ -279,7 +279,7 @@ export function editableView(c) {
  * Applies a change from the console to the file's own JSON and returns the new { raw, cfg }.
  * Only these can change: about, rules.{minWords, tagWindowWords, fallback, tags, schedules, places},
  * rules.classifier.model, bee.{pollSeconds, finalizeGraceSeconds}, delivery.{maxAttempts, backoffSeconds}
- * and alerts.afterMinutes. Everything else is edited by hand.
+ * and alerts.afterMinutes. The full editor has separate owner authorization.
  */
 export function applyPatch(raw, patch) {
   const next = clone(raw);

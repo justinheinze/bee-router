@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, appendFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { createEditor } from "./editor.mjs";
 import { VERSION } from "./version.mjs";
 import { loadConfig, writeJson, editableView, applyPatch } from "./config.mjs";
 import { createBee, isLoginError, isGone, firstLine } from "./bee.mjs";
@@ -865,20 +866,29 @@ export function createRouter(loaded, {
       if (patch.base !== current.version) throw Object.assign(new Error("The settings were changed somewhere else since this page read them."), { conflict: true, config: current });
     }
     const next = applyPatch(raw, patch);   // takes only the settings the console may change: not `base`
-    writeJson(configPath, next.raw);
-    const before = streamTypes().join(",");
-    ({ raw, cfg } = next);
-    log("settings saved from the console");
-    refreshDestinations();
-    if (streamTypes().join(",") !== before) restartStream();
+    saveConfig(next.raw, next.cfg, "the console");
     return configView();
   }
+
+  function saveConfig(nextRaw, nextCfg, source) {
+    const before = streamTypes().join(",");
+    writeJson(configPath, nextRaw, 0o600);
+    raw = nextRaw;
+    cfg = nextCfg;
+    editor.invalidate();
+    log("settings saved from " + source);
+    refreshDestinations();
+    if (streamTypes().join(",") !== before) restartStream();
+  }
+
+  const editor = createEditor(loaded, () => ({ raw, cfg, env, fileChanged: fileChanged() }), saveConfig);
 
   /** Reads the config file and its .env again (after an edit by hand). */
   function reload() {
     const next = loadConfig(configPath, { processEnv: loaded.processEnv ?? process.env });
     const before = streamTypes().join(",");
     ({ raw, cfg, env } = next);
+    editor.invalidate();
     log("config read again");
     refreshDestinations();
     if (streamTypes().join(",") !== before) restartStream();
@@ -1222,13 +1232,17 @@ export function createRouter(loaded, {
 
   // One router per data folder: two would each deliver everything.
   const lockPath = join(dataDir, "router.lock");
-  let locked = false;
+  let locked = false, connection;
+  function consoleReady(host, port) {
+    connection = editor.connection(host, port);
+    if (locked) writeJson(lockPath, { ...readJson(lockPath), editor: connection }, 0o600);
+  }
   function lock() {
     if (locked) return;
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     for (let tries = 0; tries < 2; tries++) {
       try {
-        writeFileSync(lockPath, JSON.stringify({ pid: process.pid, since: new Date().toISOString() }), { flag: "wx", mode: 0o600 });
+        writeFileSync(lockPath, JSON.stringify({ pid: process.pid, since: new Date().toISOString(), editor: connection }), { flag: "wx", mode: 0o600 });
         locked = true;
         return;
       } catch (e) {
@@ -1477,6 +1491,7 @@ export function createRouter(loaded, {
     const kinds = Object.fromEntries(Object.entries(cfg.kinds).map(([k, v]) => [k, v.label ?? null]));
     return {
       status: { ...status, destinations: dests },
+      pendingConfig: editor.pending(),
       version: VERSION,
       since: state.since,
       // The zone a schedule without one of its own runs in. A phone can be in another.
@@ -1499,7 +1514,7 @@ export function createRouter(loaded, {
 
   return {
     // for the console
-    status, LOG, log, snapshot,
+    status, LOG, log, snapshot, editor, consoleReady,
     config: () => configView(),
     updateConfig, sweep: () => sweep(), retry, resend, dismiss, setOverride, getConversation, getItem, getBeeLocations,
     checkDestinations: (o) => checkDestinations(o),

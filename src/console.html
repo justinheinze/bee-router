@@ -272,6 +272,31 @@
   pre.log .e { color: var(--bad); }
   pre.log .d { color: var(--ok); }
 
+  #configPanel h2, #configPanel summary { font-size: 15px; font-weight: 650; }
+  #configPanel summary { cursor: pointer; }
+  .editor-head, #routeMap > div { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  #routeMap { margin: 10px 0 16px; }
+  #routeMap > div { padding: 8px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
+  #routeMap small { margin-left: 8px; color: var(--muted); }
+  #routeMap > div > span { overflow-wrap: anywhere; min-width: 0; }
+  #routeMap > div:last-child { border-bottom: none; }
+  #editorKey { flex: 1 1 148px; min-width: 0; }
+  #configJSON { display: block; height: clamp(260px, 43vh, 560px); padding: 12px; font: 14px/1.55 ui-monospace, Menlo, monospace; tab-size: 2; }
+  #editorMsg:not(:empty), #agentSetup { margin: 12px 0; }
+  #agentSetup { background: var(--sunken); border-radius: var(--r-sm); color: var(--text); }
+  #draftDiff { margin-top: 16px; scroll-margin-top: 82px; }
+  #diffList { font: 13px/1.5 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+  #diffList strong { display: block; margin: 12px 0 4px; }
+  #diffList pre { white-space: pre-wrap; padding: 6px 9px; margin: 2px 0; font: inherit; }
+  #diffList .before { background: color-mix(in srgb, var(--bad) 9%, transparent); }
+  #diffList .after { background: color-mix(in srgb, var(--ok) 10%, transparent); }
+  #diffWarnings { white-space: pre-line; color: var(--warn); }
+  @media (max-width: 379px) {
+    #view-settings .seg a { font-size: 13px; padding: 0 4px; }
+  }
+  @media (pointer: coarse) { #configJSON { font-size: 16px; } }
+
+
   .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 30; translate: -50% 0; max-width: min(92vw, 460px); padding: 10px 14px; border-radius: 10px; background: var(--text); color: var(--bg); font-size: 14px; overflow-wrap: anywhere; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); animation: rise 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
@@ -462,7 +487,7 @@
 
     <section id="view-settings" hidden>
       <nav class="seg" aria-label="Settings">
-        <a href="#settings/general">General</a><a href="#settings/destinations">Destinations</a><a href="#settings/log">Log</a>
+        <a href="#settings/general">General</a><a href="#settings/destinations">Destinations</a><a href="#settings/config">Config</a><a href="#settings/log">Log</a>
       </nav>
       <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
       <div data-file-note></div>
@@ -494,10 +519,66 @@
       </div>
 
       <div data-sub="destinations" hidden>
-        <p class="intro">Where your routes deliver. Destinations are edited in the config file and its <code>.env</code>, not here; restart the router after a change. Checking asks each one whether it answers. It sends no conversation.</p>
+        <p class="intro">Where your routes deliver. Edit destinations in <a href="#settings/config">Config</a>. Keep credentials in <code>.env</code>. Checking asks each one whether it answers. It sends no conversation.</p>
         <div class="card list" id="destList"></div>
         <div class="actions start"><button type="button" id="checkDest">Check now</button><button type="button" id="alertTest" hidden>Send a test alert</button><span class="msg" id="destMsg" role="status"></span></div>
       </div>
+
+      <div data-sub="config" id="configPanel" class="stack" hidden>
+        <section class="card pad">
+          <div class="editor-head">
+            <h2>Router configuration</h2>
+            <button type="button" id="lockEditor" class="link" hidden>Lock editor</button>
+          </div>
+          <div id="routeMap"></div>
+          <form id="unlockEditor" class="group">
+            <h2>Unlock the JSON editor</h2>
+            <p class="hint">Run <code>bee-router config-key</code> on the router machine, using the same config. The key lasts 30 minutes. Keep it private. It allows changes to destinations and programs.</p>
+            <div class="actions">
+              <input type="password" aria-label="Editor key" id="editorKey" placeholder="Paste editor key" autocomplete="off" required>
+              <button class="primary">Unlock</button>
+            </div>
+          </form>
+          <div id="editorBody" hidden>
+            <div class="notice" id="agentDraft" hidden>
+              <div><b>Agent proposal ready</b><p>Review changes before they take effect.</p></div>
+              <div class="row"><button id="dismissDraft">Dismiss</button><button id="reviewDraft">Review proposal</button></div>
+            </div>
+            <div class="editor-head">
+              <label class="field" for="configJSON">Configuration JSON</label>
+              <div class="row"><button id="reloadEditor" class="link">Reload</button><button id="formatEditor" class="link">Format</button></div>
+            </div>
+            <textarea id="configJSON" aria-describedby="jsonHint" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+            <p class="hint" id="jsonHint">Keep credentials in <code>.env</code> and refer to them as <code>${NAME}</code>. Edit network bindings, the Bee command and the data folder on disk.</p>
+            <div id="draftDiff" hidden tabindex="-1">
+              <h2 id="diffHeading"></h2>
+              <div id="diffList"></div>
+              <p class="hint" id="diffWarnings"></p>
+            </div>
+            <div class="actions">
+              <button id="restoreEditor" class="link" hidden>Preview previous version</button>
+              <button class="primary" id="previewEditor">Review changes</button>
+              <button class="primary" id="applyEditor" hidden>Apply changes</button>
+            </div>
+          </div>
+          <p class="msg" role="status" id="editorMsg"></p>
+        </section>
+        <details class="card pad">
+          <summary>Connect an agent with MCP</summary>
+          <p class="hint">Use this entry in an MCP client on the router machine. Replace the path with your config file. An agent can read routing settings and send a proposal here for review.</p>
+          <pre class="log" id="agentSetup">{
+  "mcpServers": {
+    "worker-bee": {
+      "command": "bee-router",
+      "args": ["mcp", "--config", "/path/to/bee-router.json"]
+    }
+  }
+}</pre>
+          <button id="copySetup">Copy setup</button>
+          <p class="hint">Only grant <code>--allow-write</code> to a trusted agent. It can change where recordings go and which programs run.</p>
+        </details>
+      </div>
+
 
       <div data-sub="log" hidden>
         <div class="card list"><pre class="log" id="logView" tabindex="0" aria-label="Router log"></pre></div>
@@ -522,7 +603,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const without = (o, keys) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => !keys.includes(k)));
 const stored = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 
-const VIEWS = { activity: null, digest: null, rules: ["tags", "schedules", "places"], settings: ["general", "destinations", "log"] };
+const VIEWS = { activity: null, digest: null, rules: ["tags", "schedules", "places"], settings: ["general", "destinations", "config", "log"] };
 const TYPES = { conversation: ["Conversation", "conversations"], todo: ["Todo", "todos"], journal: ["Voice note", "voice notes"], daily: ["Daily summary", "daily summaries"], fact: ["Fact", "facts"] };
 // What a destination said its agent did with a delivery afterwards, when that went wrong.
 const RUN_BAD = { failed: "Agent failed", stalled: "Agent stalled", missing: "Agent never started" };
@@ -546,14 +627,14 @@ function explain(status, error) {
   return error ? String(error) : `The router answered ${status}. The log may say why.`;
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, key) {
   const write = method !== "GET";
   let res;
   try {
     res = await fetch(path, {
       method,
       cache: "no-store",
-      headers: write ? { "Content-Type": "application/json", "X-Bee-Console": "1" } : {},
+      headers: write ? { "Content-Type": "application/json", "X-Bee-Console": "1", ...(key ? { "X-Worker-Bee-Key": key } : {}) } : {},
       body: write ? JSON.stringify(body ?? {}) : undefined,
     });
   } catch {
@@ -741,7 +822,7 @@ async function refresh() {
     const next = await api("GET", "/api/status");
     for (const x of next.activity ?? []) x.deliveries ??= [];
     zoneChanged = next.timeZone !== last?.timeZone;
-    last = next; offline = false; refusal = ""; lastOkAt = Date.now();
+    last = next; checkEditor(); offline = false; refusal = ""; lastOkAt = Date.now();
     const t = Date.parse(next.now);
     if (Number.isFinite(t)) skew = t - Date.now();
   } catch (err) { offline = true; refusal = refusalOf(err); }
@@ -751,6 +832,7 @@ async function refresh() {
 
 function renderLive() {
   renderHealth();
+  if (last) renderMap();
   renderNotices();
   if (!last) { if (offline) paint($("#feed"), ""); return; }
   renderRouting();
@@ -796,6 +878,8 @@ function renderNotices() {
       ? notice("bad", "The router answered with an error", [esc(refusal), was].filter(Boolean).join(" "))
       : notice("bad", "Can’t reach the router", [was, "Check that the router is running and that this device is on its network."].filter(Boolean).join(" ")));
   }
+  if (last?.pendingConfig && !offline) out.push(notice("", "An agent proposed a configuration change",
+    "Nothing has been saved.", '<a href="#settings/config">Review in Config</a>'));
   const problems = last?.status?.problems ?? [];
   // What an agent didn't finish: one notice for each destination, however many items it is about.
   const agentOf = (p) => p.key.match(/^run:[a-z]+-[A-Za-z0-9_-]+:(.+)$/s)?.[1];
@@ -1807,6 +1891,187 @@ $("#settingsForm").addEventListener("submit", (ev) => {
   save(() => patch, msg, "settings");
 });
 
+// ---- full config. The key and draft live in this tab only.
+const editorText = $("#configJSON"), editorMsg = $("#editorMsg");
+let editorToken = "", editorState = null, proof = null, editorBusy = false, editorTimer;
+let checkingEditor = false, reviewedId;
+
+async function checkEditor() {
+  const loaded = editorState;
+  if (!loaded || checkingEditor || editorBusy || view !== "settings" || sub.settings !== "config") return;
+  checkingEditor = true;
+  try {
+    const state = await editorRequest("status");
+    if (editorBusy || loaded !== editorState) return;
+    if (state.version !== loaded.version) {
+      resetReview();
+      $("#agentDraft").hidden = true;
+      say(editorMsg, "The configuration changed. Reload to get the latest version. Your draft is still here.", "err");
+      return;
+    }
+    if (reviewedId && state.proposal !== reviewedId) {
+      resetReview();
+      say(editorMsg, "The proposal expired or was replaced. Review again before applying.", "err");
+    }
+    loaded.proposal = state.proposal;
+    $("#agentDraft").hidden = !state.proposal;
+  } catch (err) {
+    if (loaded !== editorState || editorBusy) return;
+    if (err.status === 401) lockEditor();
+    if (err.status === 409) resetReview();
+    say(editorMsg, err.message, "err");
+  } finally { checkingEditor = false; }
+}
+
+function renderMap() {
+  paint($("#routeMap"), routeInfo().map(r =>
+    `<div><span>${routeChip(r.name)}<small>${esc(r.on.map(typeLabel).join(", "))}</small></span><span>${esc(r.to.join(", "))}</span></div>`
+  ).join(""));
+}
+
+const pretty = v => JSON.stringify(v, null, 2);
+function resetReview() {
+  proof = reviewedId = null;
+  $("#draftDiff").hidden = $("#applyEditor").hidden = true;
+  $("#previewEditor").hidden = false;
+  $("#diffList").replaceChildren();
+  $("#diffWarnings").textContent = "";
+}
+function lockEditor() {
+  clearTimeout(editorTimer);
+  editorToken = editorText.value = $("#editorKey").value = "";
+  editorState = null;
+  resetReview();
+  $("#unlockEditor").hidden = false;
+  $("#lockEditor").hidden = $("#editorBody").hidden = true;
+  say(editorMsg, "");
+}
+function displayConfig(data) {
+  editorState = data;
+  editorText.value = pretty(data.config);
+  editorText.scrollTop = 0;
+  resetReview();
+  $("#unlockEditor").hidden = true;
+  $("#lockEditor").hidden = $("#editorBody").hidden = false;
+  $("#restoreEditor").hidden = !data.hasBackup;
+  $("#agentDraft").hidden = !data.proposal;
+}
+function showReview(data, heading) {
+  resetReview();
+  if (!data.changes.length) return say(editorMsg, "Valid JSON. No changes to save.", "ok");
+  proof = data.proof;
+  $("#diffHeading").textContent = heading;
+  for (const change of data.changes) {
+    const field = document.createElement("strong");
+    field.textContent = change.path.map(k => JSON.stringify(k)).join(" / ") + (change.order ? " (key order)" : "");
+    $("#diffList").append(field);
+    for (const [side, prefix] of [["before", "− "], ["after", "+ "]]) {
+      if (!Object.hasOwn(change, side)) continue;
+      const pre = document.createElement("pre");
+      pre.className = side;
+      pre.textContent = prefix + pretty(change[side]);
+      $("#diffList").append(pre);
+    }
+  }
+  $("#diffWarnings").textContent = data.warnings.join("\n");
+  $("#draftDiff").hidden = $("#applyEditor").hidden = false;
+  $("#previewEditor").hidden = true;
+  say(editorMsg, "Nothing saved yet. Applying saves a copy of the current configuration.");
+  $("#draftDiff").focus();
+}
+function discardDraft() {
+  return !editorState || editorText.value === pretty(editorState.config) || confirm("Discard the unsaved JSON changes?");
+}
+const editorRequest = (action, body = {}) => api("POST", "/api/editor", { action, base: editorState?.version, ...body }, editorToken);
+async function editorAction(action) {
+  if (editorBusy || saving) return;
+  if (["reload", "review", "restore"].includes(action) && !discardDraft()) return;
+  if (action === "apply" && editing()) return say(editorMsg, "Finish your open Rules or General edits before applying this config.", "err");
+  const token = editorToken;
+  editorBusy = true;
+  editorText.readOnly = true;
+  const buttons = $$("#configPanel button");
+  for (const b of buttons) b.disabled = true;
+  say(editorMsg, "Checking…");
+  try {
+    if (action === "unlock" || action === "reload") {
+      const data = await editorRequest("read");
+      if (token !== editorToken) return;
+      displayConfig(data);
+      clearTimeout(editorTimer);
+      editorTimer = setTimeout(() => { lockEditor(); say(editorMsg, "Key expired. Unlock again to continue."); },
+        Math.max(0, Number(token.split(".")[1]) - clock()));
+      say(editorMsg, data.proposal ? "Review the pending agent proposal above." : "");
+    } else if (action === "dismiss") {
+      await editorRequest("dismiss", { id: editorState.proposal });
+      if (reviewedId) displayConfig({ ...editorState, proposal: null });
+      $("#agentDraft").hidden = true;
+      say(editorMsg, "Proposal dismissed.");
+    } else if (action === "review" || action === "restore") {
+      const data = await editorRequest(action, { id: editorState.proposal });
+      if (token !== editorToken) return;
+      editorText.value = pretty(data.config);
+      showReview(data, action === "restore" ? "Restore previous version" : "Agent proposal");
+      if (action === "review") reviewedId = editorState.proposal;
+    } else {
+      const draft = JSON.parse(editorText.value);
+      if (action === "format") {
+        editorText.value = pretty(draft);
+        say(editorMsg, "Formatted. Nothing saved.");
+      } else if (action === "preview") {
+        const data = await editorRequest("preview", { config: draft });
+        if (token === editorToken) showReview(data, "Review changes");
+      } else if (action === "apply") {
+        const result = await editorRequest("apply", { config: draft, proof, id: reviewedId });
+        if (token !== editorToken) return;
+        displayConfig({ config: draft, version: result.version, hasBackup: true });
+        say(editorMsg, "Saved and applied. You can preview the previous version.", "ok");
+        destCheck = null;
+        await refresh();
+        await rereadConfig();
+      }
+    }
+  } catch (err) {
+    if (err.status === 401 || action === "unlock") lockEditor();
+    if (err.status === 409) resetReview();
+    say(editorMsg, err.message, "err");
+  } finally {
+    editorBusy = false;
+    editorText.readOnly = false;
+    for (const b of buttons) b.disabled = false;
+  }
+}
+$("#unlockEditor").addEventListener("submit", e => {
+  e.preventDefault();
+  if (editorBusy || saving) return;
+  if (!window.isSecureContext) return say(editorMsg, "Open the console over HTTPS or localhost before unlocking.", "err");
+  editorToken = $("#editorKey").value.trim();
+  $("#editorKey").value = "";
+  editorAction("unlock");
+});
+$("#lockEditor").onclick = () => { if (discardDraft()) lockEditor(); };
+addEventListener("pagehide", lockEditor);
+editorText.oninput = () => { resetReview(); say(editorMsg, "Unsaved changes."); };
+for (const [id, action] of Object.entries({
+  reloadEditor: "reload", formatEditor: "format", previewEditor: "preview", applyEditor: "apply",
+  restoreEditor: "restore", reviewDraft: "review", dismissDraft: "dismiss",
+})) $("#" + id).onclick = () => editorAction(action);
+$("#copySetup").onclick = async e => {
+  const button = e.currentTarget;
+  try {
+    await navigator.clipboard.writeText($("#agentSetup").textContent);
+    button.textContent = "Copied";
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents($("#agentSetup"));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    button.textContent = "Selected";
+  }
+  setTimeout(() => { button.textContent = "Copy setup"; }, 1500);
+};
+
+
 // ---- destinations
 function renderDestinations() {
   const list = dests();
@@ -1820,7 +2085,7 @@ function renderDestinations() {
       <div class="dst-t">${esc(d.name)}${d.label && d.label !== d.name ? `<span>${esc(d.label)}</span>` : ""}</div>
       <div class="dst-s"><span class="dot ${down ? "bad" : ready ? "ok" : t ? "bad" : "warn"}"></span><span>${down ? "Isn’t answering. What goes to it waits." : esc(cap(t ? t.detail : d.detail))}</span></div>
       <div class="dst-u">${uses ? `Used by${uses}` : "Nothing sends to it."}</div></div>`;
-  }).join("") : `<div class="empty"><b>No destinations yet</b><p>Add one to the config file, then restart the router.</p></div>`);
+  }).join("") : `<div class="empty"><b>No destinations yet</b><p>Add one in Settings → Config.</p></div>`);
 }
 $("#checkDest").addEventListener("click", async (e) => {
   const btn = e.currentTarget, msg = $("#destMsg");
