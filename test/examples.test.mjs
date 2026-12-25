@@ -9,7 +9,7 @@ import { main } from "../src/cli.mjs";
 import { loadConfig, normalize, inspect } from "../src/config.mjs";
 import { readiness } from "../src/destinations/index.mjs";
 import { references, parseEnvFile } from "../src/template.mjs";
-import { ROOT, FAKE_CLAUDE, tmp, readFileSync, writeFileSync, rmSync, join } from "./helpers.mjs";
+import { ROOT, FAKE_CLAUDE, tmp, readFileSync, writeFileSync, rmSync, join } from "../test-support/helpers.mjs";
 
 const EXAMPLES = readdirSync(join(ROOT, "examples")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();
 const SAMPLES = readdirSync(join(ROOT, "samples")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();

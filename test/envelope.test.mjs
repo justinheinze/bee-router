@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { conversationEnvelope, simpleEnvelope, alertEnvelope, plain } from "../src/envelope.mjs";
-import { conv, said, sample, T0, EXPO, VENUE } from "./helpers.mjs";
+import { conv, said, sample, T0, EXPO, VENUE } from "../test-support/helpers.mjs";
 
 const cfg = sample();
 const NOW = T0 + 3_600_000;

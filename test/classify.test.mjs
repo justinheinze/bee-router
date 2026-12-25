@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { routePrompt, noisePrompt, commandQuestion, readCommandAnswer, createClassifier } from "../src/classify.mjs";
 import { decide } from "../src/rules.mjs";
-import { conv, said, sample, tmp, readFileSync, rmSync, join, FAKE_CLASSIFIER, FAKE_CLAUDE } from "./helpers.mjs";
+import { conv, said, sample, tmp, readFileSync, rmSync, join, FAKE_CLASSIFIER, FAKE_CLAUDE } from "../test-support/helpers.mjs";
 
 const cfg = sample();
 const SECRET = "SECRET_TRANSCRIPT_PHRASE_NEVER_IN_PROMPT";

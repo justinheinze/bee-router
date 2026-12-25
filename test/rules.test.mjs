@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   NOTHING, routesFor, spokenTag, metersBetween, scheduleFor, placeFor, activeOverride, decide, decideSimple, destinationsOf,
 } from "../src/rules.mjs";
-import { conv, said, words, sample, T0, EXPO, VENUE } from "./helpers.mjs";
+import { conv, said, words, sample, T0, EXPO, VENUE } from "../test-support/helpers.mjs";
 
 const cfg = sample();
 const rules = cfg.rules;

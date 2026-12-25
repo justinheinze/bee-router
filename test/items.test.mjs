@@ -4,7 +4,7 @@ import {
   ms, iso, norm, utterances, wordCount, speakerOf, isFinished, needsFinalizeWait, about,
   TYPES, TYPE_NAMES, SIMPLE_TYPES, keyOf, parseKey, createdMs, simpleReady,
 } from "../src/items.mjs";
-import { conv, T0 } from "./helpers.mjs";
+import { conv, T0 } from "../test-support/helpers.mjs";
 
 test("times: Bee sends milliseconds, now and then seconds", () => {
   assert.equal(ms(1_800_000_000), 1_800_000_000_000);

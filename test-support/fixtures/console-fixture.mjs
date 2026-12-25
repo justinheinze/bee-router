@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The console over made-up data, so the page can be looked at and clicked through:
 //
-//   node test/fixtures/console-fixture.mjs [--port 4750] [--classifier claude-cli|command|none]
+//   node test-support/fixtures/console-fixture.mjs [--port 4750] [--classifier claude-cli|command|none]
 //                                          [--trouble] [--empty] [--bee login|down]
 //
 // It runs the real router and the real console server in a temp folder. Bee is the pretend CLI
@@ -34,7 +34,7 @@ import { startConsole } from "../../src/console.mjs";
 import { run } from "../../src/proc.mjs";
 import { project, sleep, VENUE, FAKE_CLAUDE, FAKE_CLASSIFIER } from "../helpers.mjs";
 
-const USAGE = "Usage: node test/fixtures/console-fixture.mjs [--port 4750] [--classifier claude-cli|command|none] [--trouble] [--empty] [--bee login|down]";
+const USAGE = "Usage: node test-support/fixtures/console-fixture.mjs [--port 4750] [--classifier claude-cli|command|none] [--trouble] [--empty] [--bee login|down]";
 const argv = process.argv.slice(2);
 const has = (name) => argv.includes(name);
 const valueOf = (name, fallback) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };

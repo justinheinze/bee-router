@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 import { normalize, inspect } from "../src/config.mjs";
@@ -14,8 +14,8 @@ import { conversationEnvelope } from "../src/envelope.mjs";
 import { decide } from "../src/rules.mjs";
 import { createClassifier } from "../src/classify.mjs";
 import { signatureHeaders } from "../src/sign.mjs";
-import { ROOT, tmp, readFileSync, writeFileSync, rmSync, join } from "./helpers.mjs";
-import { DOCS, blocks, prose, anchors, parseExample } from "./docs.mjs";
+import { ROOT, tmp, readFileSync, writeFileSync, rmSync, join } from "../test-support/helpers.mjs";
+import { DOCS, blocks, prose, anchors, parseExample } from "../test-support/docs.mjs";
 
 const sampleConversation = () => JSON.parse(readFileSync(join(ROOT, "samples", "conversation.json"), "utf8")).conversation;
 const exampleConfig = (name) => JSON.parse(readFileSync(join(ROOT, "examples", `${name}.json`), "utf8"));
@@ -370,4 +370,27 @@ test("the README lists every example, every recipe and every command", async () 
   const listed = [...readme.matchAll(/^\| `([a-z-]+)` \| /gm)].map((m) => m[1]).filter((name) => examples.includes(name)).sort();
   assert.deepEqual(listed, examples);
   for (const doc of DOCS.slice(1)) assert.ok(readme.includes(`(${doc})`), `the README links to ${doc}`);
+});
+
+test("only tests sit where a bare `node --test` looks, so it runs what `npm test` runs", () => {
+  // What Node takes for a test when it is given no files: anything under a folder named test,
+  // and any file named like one (x.test.js, x-test.js, x_test.js, test-x.js, test.js).
+  const found = [];
+  const walk = (dir, rel) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const path = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (!(rel === "" && [".git", "node_modules", "data"].includes(e.name))) walk(join(dir, e.name), path);
+        continue;
+      }
+      if (!/\.[cm]?[jt]s$/.test(e.name)) continue;
+      const underTest = path.split("/").slice(0, -1).includes("test");
+      if (underTest || /[.\-_]test\.[cm]?[jt]s$/.test(e.name) || /^test-/.test(e.name) || /^test\.[cm]?[jt]s$/.test(e.name)) found.push(path);
+    }
+  };
+  walk(ROOT, "");
+  assert.ok(found.length >= 15, "the tests themselves are found");
+  assert.deepEqual(found.filter((p) => !/^test\/[^/]+\.test\.mjs$/.test(p)), [],
+    "something that isn't a test would be run as one (a server that never exits hangs the run): helpers and fixtures belong in test-support/");
+  assert.equal(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts.test, "node --test test/*.test.mjs");
 });

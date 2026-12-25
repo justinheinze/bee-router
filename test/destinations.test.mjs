@@ -8,7 +8,7 @@ import { inspectHermesSession } from "../src/destinations/hermes.mjs";
 import { safeName } from "../src/destinations/file.mjs";
 import { conversationEnvelope, simpleEnvelope, alertEnvelope } from "../src/envelope.mjs";
 import { MissingSetting } from "../src/template.mjs";
-import { conv, said, sample, receiver, tmp, T0, EXPO, VENUE, FIX, FAKE_MCP, readFileSync, writeFileSync, rmSync, join } from "./helpers.mjs";
+import { conv, said, sample, receiver, tmp, T0, EXPO, VENUE, FIX, FAKE_MCP, readFileSync, writeFileSync, rmSync, join } from "../test-support/helpers.mjs";
 
 const cfg = sample();
 const NOW = T0 + 3_600_000;

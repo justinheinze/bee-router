@@ -6,7 +6,7 @@ import { createHmac } from "node:crypto";
 import { statSync, existsSync, readdirSync, appendFileSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
 import { run, ProcessError } from "../src/proc.mjs";
-import { conv, said, words, sampleRaw, receiver, held, project, until, sleep, T0, EXPO, VENUE, FAKE_MCP, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "./helpers.mjs";
+import { conv, said, words, sampleRaw, receiver, held, project, until, sleep, T0, EXPO, VENUE, FAKE_MCP, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "../test-support/helpers.mjs";
 
 const MIN = 60_000;
 const ENV = { DOCS_TOKEN: "tok-1234567890", HERMES_SECRET: "hermes-secret-9", TASKS_API_KEY: "tasks-key-4242" };

@@ -622,8 +622,12 @@ Queued items hold transcripts. The folder is created for you only (0700).
 ## Development
 
 ```sh
-npm test        # no network, no Bee account: a pretend Bee CLI and local receivers
+npm test                                         # no network, no Bee account: a pretend Bee CLI and local receivers
+node test-support/fixtures/console-fixture.mjs   # the console over made-up data, to look at and click through
 ```
+
+A bare `node --test` runs the same tests. `test/` holds only tests; what they share (the pretend
+Bee CLI, the pretend services, the demo console) is in `test-support/`.
 
 A destination kind is one file in `src/destinations/` with a handful of functions (`validate`,
 `deliver`, `preview`, and optionally `ready`, `check`, `probe`); `src/destinations/index.mjs`

@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { readdirSync, existsSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
 import { startConsole } from "../src/console.mjs";
-import { conv, sampleRaw, receiver, project, until, T0, ROOT, readFileSync, writeFileSync, mkdirSync, join } from "./helpers.mjs";
+import { conv, sampleRaw, receiver, project, until, T0, ROOT, readFileSync, writeFileSync, mkdirSync, join } from "../test-support/helpers.mjs";
 
 const MIN = 60_000;
 const ENV = { DOCS_URL_PATH: "macros-s-AKfy-deployment-id-123456", DOCS_TOKEN: "tok-1234567890", AGENT_TOKEN: "agent-bearer-777777", PAGER_KEY: "pager-key-55555555" };

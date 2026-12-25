@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { locateConfig, normalize, inspect, validate, loadConfig, settingsFrom, editableView, applyPatch, writeJson } from "../src/config.mjs";
-import { sampleRaw, sample, tmp, writeFileSync, readFileSync, rmSync, join } from "./helpers.mjs";
+import { sampleRaw, sample, tmp, writeFileSync, readFileSync, rmSync, join } from "../test-support/helpers.mjs";
 
 const errorsOf = (change) => inspect(sample(change)).errors;
 const warningsOf = (change) => inspect(sample(change)).warnings;

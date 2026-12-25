@@ -11,8 +11,8 @@ import { ADAPTER_TYPES } from "../src/destinations/index.mjs";
 import { TYPE_NAMES } from "../src/items.mjs";
 import { DAYS } from "../src/rules.mjs";
 import { SCHEMES } from "../src/sign.mjs";
-import { ROOT, sampleRaw, readFileSync, join } from "./helpers.mjs";
-import { DOCS, blocks, read, parseExample } from "./docs.mjs";
+import { ROOT, sampleRaw, readFileSync, join } from "../test-support/helpers.mjs";
+import { DOCS, blocks, read, parseExample } from "../test-support/docs.mjs";
 
 const schema = JSON.parse(readFileSync(join(ROOT, "schema", "bee-router.schema.json"), "utf8"));
 const isObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);

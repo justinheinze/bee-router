@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { statSync, existsSync, readdirSync } from "node:fs";
 import { main, parseArgs } from "../src/cli.mjs";
 import { VERSION } from "../src/version.mjs";
-import { conv, sampleRaw, receiver, held, project, until, sleep, tmp, BIN, FAKE_CLASSIFIER, readFileSync, writeFileSync, rmSync, join } from "./helpers.mjs";
+import { conv, sampleRaw, receiver, held, project, until, sleep, tmp, BIN, FAKE_CLASSIFIER, readFileSync, writeFileSync, rmSync, join } from "../test-support/helpers.mjs";
 
 const MIN = 60_000;
 
