@@ -1,16 +1,30 @@
-// The Bee CLI as the router uses it: its answers and its refusals.
+// The Bee CLI as the router uses it: its answers, its refusals and its live stream.
 //
 // The pretend CLI behaves as the real one (0.9.0) was seen to when run against a made-up server:
-// a command that fails gives its reason on stderr, prints how it is used on stdout, and exits 1.
+// a command that fails gives its reason on stderr, prints how it is used on stdout, and exits 1;
+// a stream prints a line on connecting (blank, when the server's hello carries nothing) and then
+// one line of JSON an event.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createBee, isLoginError, isGone, firstLine } from "../src/bee.mjs";
 import { ProcessError } from "../src/proc.mjs";
-import { project, FAKE_BEE } from "../test-support/helpers.mjs";
+import { project, until, sleep, FAKE_BEE } from "../test-support/helpers.mjs";
 
 const account = (world = {}) => project({ config: {}, world });
 const cli = (p) => ["node", FAKE_BEE, "--world", p.worldPath];
+
+/** Starts the stream and keeps what it reported, with the time each thing came. */
+function listen(bee, types = ["update-conversation"]) {
+  const got = { lines: [], said: [], closed: null, started: Date.now() };
+  const at = () => Date.now() - got.started;
+  got.handle = bee.stream(types, {
+    onLine: (line) => got.lines.push({ line, at: at() }),
+    onStderr: (line) => got.said.push(line),
+    onClose: (code) => { got.closed = { code, at: at() }; },
+  });
+  return got;
+}
 
 test("a refusal is one line: the reason the CLI gave, and never its usage text", async () => {
   const p = account();
@@ -75,4 +89,88 @@ test("a refusal's reason is found whatever surrounds it, and the kind of refusal
 test("an answer that isn't JSON says so in one line", async () => {
   const bee = createBee(() => "bee", { runner: async () => "<html>\n<body>Sign in</body>\n</html>\n" });
   await assert.rejects(bee.json("conversations", "list"), /^Error: bee conversations list didn't answer with JSON: <html>$/);
+});
+
+test("the stream: an event is a line of JSON, and the line printed on connecting counts once the stream has lasted", async () => {
+  const p = account();
+  const streams = [];
+  const open = (aliveMs) => { const got = listen(createBee(() => cli(p), { aliveMs })); streams.push(got); return got; };
+  try {
+    // The server's hello carries nothing, so the CLI prints a blank line. Counted, but only after a moment.
+    const blank = open(300);
+    await until(() => blank.lines.length === 1, { what: "the blank line to count" });
+    assert.ok(blank.lines[0].at >= 300, `counted after ${blank.lines[0].at} ms`);
+    assert.equal(blank.lines[0].line, "");
+    // An event counts at once.
+    p.setWorld((w) => { w.streamTick = 1; w.streamId = 7; });
+    await until(() => blank.lines.length === 2, { what: "the event" });
+    assert.deepEqual(JSON.parse(blank.lines[1].line), { conversation_id: 7, short_summary: "updated" });
+    blank.handle.kill();
+    await until(() => blank.closed, { what: "the stream to stop" });
+    assert.deepEqual(blank.said, []);
+
+    // A hello that is an event counts at once: long before the moment is over.
+    p.setWorld((w) => { w.streamHello = "json"; });
+    const json = open(60_000);
+    await until(() => json.lines.length === 1, { what: "the hello" });
+    json.handle.kill();
+    await until(() => json.closed);
+
+    // A hello in words is like a blank one.
+    p.setWorld((w) => { w.streamHello = "ok"; });
+    const word = open(250);
+    await until(() => word.lines.length === 1, { what: "the word to count" });
+    assert.ok(word.lines[0].at >= 250);
+    word.handle.kill();
+    await until(() => word.closed);
+
+    // No hello at all: nothing counts until an event comes.
+    p.setWorld((w) => { w.streamHello = "none"; });
+    const none = open(50);
+    await sleep(600);
+    assert.deepEqual(none.lines, []);
+    p.setWorld((w) => { w.streamTick = 2; });
+    await until(() => none.lines.length === 1, { what: "the first event" });
+    none.handle.kill();
+    await until(() => none.closed);
+  } finally {
+    for (const s of streams) s.handle.kill();
+    p.cleanup();
+  }
+});
+
+test("the stream: one that fails is never a sign of life, and says why once, in one line", async () => {
+  const page = "Stream failed: 502 <html>\n<head><title>502 Bad Gateway</title></head>\n<body>\n<center><h1>502 Bad Gateway</h1></center>\n</body>\n</html>";
+  const p = account({ streamFail: page });
+  const streams = [];
+  const open = (aliveMs = 150) => { const got = listen(createBee(() => cli(p), { aliveMs })); streams.push(got); return got; };
+  try {
+    // It can't be opened. The usage text the CLI prints as it goes is not an event.
+    const refused = open();
+    await until(() => refused.closed, { what: "the stream to end" });
+    await sleep(300);
+    assert.deepEqual(refused.lines, []);
+    assert.deepEqual(refused.said, ["Stream failed: 502 <html>"]);
+    assert.equal(refused.closed.code, 1);
+
+    // It connects, and breaks before it has lasted: the line printed on connecting doesn't count either.
+    p.setWorld((w) => { w.streamFail = null; });
+    const broke = open(1500);
+    await sleep(250);   // connected by now, its blank line printed
+    p.setWorld((w) => { w.streamFail = "ECONNRESET: The socket connection was closed unexpectedly."; });
+    await until(() => broke.closed, { what: "the stream to break" });
+    await sleep(1700);
+    assert.deepEqual(broke.lines, []);
+    assert.deepEqual(broke.said, ["ECONNRESET: The socket connection was closed unexpectedly."]);
+
+    // The server ends it without a word, at once.
+    p.setWorld((w) => { w.streamFail = null; w.streamExit = 0; });
+    const ended = open();
+    await until(() => ended.closed);
+    await sleep(300);
+    assert.deepEqual([ended.lines, ended.said, ended.closed.code], [[], [], 0]);
+  } finally {
+    for (const s of streams) s.handle.kill();
+    p.cleanup();
+  }
 });

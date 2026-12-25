@@ -75,7 +75,9 @@ The first time it runs, the router starts from now: what Bee already holds is le
 ## How it works
 
 **Watch.** The router listens to `bee stream` and also asks Bee every two minutes, so a dropped
-connection loses nothing. A conversation is taken in once Bee has finished its transcript and summary.
+connection loses nothing. A connection that drops is opened again in five seconds; one that can't
+be opened is tried less and less often, up to every five minutes. A conversation is taken in once
+Bee has finished its transcript and summary.
 Once an hour it reads further back, so a recording that reaches Bee late (the wearable was out of
 range) is still taken in.
 
@@ -643,7 +645,9 @@ node test-support/fixtures/console-fixture.mjs   # the console over made-up data
 ```
 
 A bare `node --test` runs the same tests. `test/` holds only tests; what they share (the pretend
-Bee CLI, the pretend services, the demo console) is in `test-support/`.
+Bee CLI, the pretend services, the demo console) is in `test-support/`. The pretend Bee CLI fails
+and connects the way the real one (0.9.0) was seen to: the reason on stderr and its usage text on
+stdout, a blank line on connecting.
 
 A destination kind is one file in `src/destinations/` with a handful of functions (`validate`,
 `deliver`, `preview`, and optionally `ready`, `check`, `probe`); `src/destinations/index.mjs`

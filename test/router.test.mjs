@@ -1725,7 +1725,7 @@ test("a classifier program sorts what no rule places", async () => {
 });
 
 test("running: the live stream wakes it, a dropped stream is reconnected, and stop() ends it", async () => {
-  const s = await setup({ options: { timing: { settleMs: 30, reconnectSeconds: 0.05 } } });
+  const s = await setup({ options: { timing: { settleMs: 30, reconnectSeconds: 0.05, aliveMs: 40 } } });
   try {
     const r = s.make();
     await r.start();
@@ -1842,7 +1842,7 @@ test("a conversation being sorted when the router is stopped is left for the nex
 });
 
 test("the stream asks only for the events its routes use, and reconnects when that changes", async () => {
-  const s = await setup({ options: { timing: { settleMs: 30, reconnectSeconds: 0.05 } }, world: { log: null } });
+  const s = await setup({ options: { timing: { settleMs: 30, reconnectSeconds: 0.05, aliveMs: 40 } }, world: { log: null } });
   try {
     const logPath = join(s.p.dir, "bee.log");
     s.p.setWorld((w) => { w.log = logPath; });
@@ -1861,6 +1861,53 @@ test("the stream asks only for the events its routes use, and reconnects when th
     await until(() => r.status.stream === "connected");
     assert.deepEqual(r.snapshot().status.problems, []);
   } finally { await s.cleanup(); }
+});
+
+test("a live stream that can't be opened isn't taken for a working one: it is tried less and less often, its problem stays open, and Bee isn't asked for it", async () => {
+  const page = "Stream failed: 502 <html>\n<head><title>502 Bad Gateway</title></head>\n<body>\n<center><h1>502 Bad Gateway</h1></center>\n</body>\n</html>";
+  const s = await setup({ options: { timing: { settleMs: 20, reconnectSeconds: 0.05, aliveMs: 60 } }, world: { streamFail: page, log: null } });
+  const seen = new Set();
+  let watching;
+  try {
+    const logPath = join(s.p.dir, "bee.log");
+    s.p.setWorld((w) => { w.log = logPath; });
+    const calls = (what) => readFileSync(logPath, "utf8").split("\n").filter((l) => l.startsWith(what)).length;
+    const r = s.make();
+    watching = setInterval(() => seen.add(r.status.stream), 2);
+    await r.start();
+    await until(() => r.problems().stream, { what: "the first try to fail" });
+    const { since } = r.problems().stream;
+    const looks = calls("conversations list");
+    s.clock.t += 7 * MIN;   // a problem opened again would begin now
+    await until(() => calls("stream") >= 4, { what: "four tries" });
+    await sleep(150);   // time for a look at Bee, had the last try asked for one
+
+    // The CLI prints its usage text where events come. That is not Bee saying something.
+    assert.ok(!seen.has("connected"), `it was shown as ${[...seen].join(", ")}`);
+    assert.equal(r.status.stream, "reconnecting");
+    assert.equal(r.status.lastEventAt, null);
+    assert.equal(calls("conversations list"), looks, "no look at Bee was asked for");
+    // One problem, as old as the first failure, that says why in a line.
+    assert.deepEqual(r.snapshot().status.problems.map((x) => x.key), ["stream"]);
+    assert.equal(r.problems().stream.since, since);
+    assert.match(r.problems().stream.body, /^`bee stream` keeps ending \(last exit code 1: Stream failed: 502 <html>\), so new items only arrive/);
+    // Each wait is twice the last.
+    const waits = r.LOG.map((l) => l.match(/bee stream ended \(1\); reconnecting in ([\d.]+)s$/)?.[1]).filter(Boolean);
+    assert.deepEqual(waits.slice(0, 3), ["0.1", "0.2", "0.4"]);
+    // The log has the reason once a try, on one line: no error page, no usage text.
+    const reasons = r.LOG.filter((l) => l.includes(" bee stream: ")).map((l) => l.replace(/^\S+ /, ""));
+    assert.deepEqual([...new Set(reasons)], ["bee stream: Stream failed: 502 <html>"]);
+    assert.ok(reasons.length >= 4 && reasons.length <= calls("stream"));
+    assert.doesNotMatch(r.LOG.join("\n"), /<head>|<\/html>|bee stream --|Stream events as they happen/);
+
+    // Bee answers again: connected, and the problem is gone.
+    s.p.setWorld((w) => { w.streamFail = null; });
+    await until(() => r.status.stream === "connected", { timeoutMs: 10_000, what: "the stream to connect once it can" });
+    assert.deepEqual(r.snapshot().status.problems, []);
+  } finally {
+    clearInterval(watching);
+    await s.cleanup();
+  }
 });
 
 test("one router per data folder: a second process is refused, a crashed one's lock is taken over", async () => {

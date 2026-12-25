@@ -4,6 +4,9 @@
 //   - A command that fails gives its reason on stderr, then prints how the command is used on
 //     stdout, and exits 1. The reason is usually one line; it is many when Bee's servers answer
 //     with an error page.
+//   - `bee stream --json` prints one line of JSON an event. On connecting it prints what the
+//     server's hello carries, which is a blank line when that is nothing. A stream that can't be
+//     opened, or breaks, fails like any command: its usage text arrives where the events do.
 
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -39,8 +42,13 @@ function refusal(what, e) {
   return new ProcessError(`${what} exited ${e.code}${why ? `: ${why}` : ", and didn't say why"}`, { code: e.code, stdout: e.stdout ?? "", stderr: e.stderr });
 }
 
-/** getCommand: how the CLI is run, read each time ("bee", or ["node", "/path/to/bee.js"]). */
-export function createBee(getCommand = () => "bee", { runner = run, cwd = undefined } = {}) {
+const isJson = (line) => { try { JSON.parse(line); return true; } catch { return false; } };
+
+/**
+ * getCommand: how the CLI is run, read each time ("bee", or ["node", "/path/to/bee.js"]).
+ * aliveMs: how long a stream has to go on after a line that isn't an event, for that line to count.
+ */
+export function createBee(getCommand = () => "bee", { runner = run, cwd = undefined, aliveMs = 1000 } = {}) {
   return {
     /** Runs `bee <args> --json` and returns the parsed answer. */
     async json(...args) {
@@ -52,13 +60,39 @@ export function createBee(getCommand = () => "bee", { runner = run, cwd = undefi
       try { return JSON.parse(out); }
       catch { throw new Error(`${what} didn't answer with JSON: ${firstLine(out, 120)}`); }
     },
+
+    /**
+     * Starts `bee stream` and says what comes of it:
+     *   onLine(line)    a sign of life: an event, or the line printed on connecting
+     *   onStderr(line)  what the CLI had to say, one line a time it spoke
+     *   onError(e)      it couldn't be started
+     *   onClose(code)   it is over
+     * Returns the process.
+     */
     stream(types, { onLine, onStderr, onError, onClose } = {}) {
       const { cmd, args } = commandLine(getCommand());
       const p = spawn(cmd, [...args, "stream", "--types", types.join(","), "--json"], { stdio: ["ignore", "pipe", "pipe"], cwd });
-      createInterface({ input: p.stdout }).on("line", (line) => { if (line.trim()) onLine?.(line); });
-      p.stderr.on("data", (d) => onStderr?.(String(d)));
-      p.on("error", (e) => onError?.(e));
-      p.on("close", (code) => onClose?.(code));
+      let over = false, held = null;
+      const end = () => { over = true; clearTimeout(held); };
+
+      createInterface({ input: p.stdout }).on("line", (line) => {
+        if (isJson(line)) { onLine?.(line); return; }
+        // Not an event. Either the line printed on connecting, or the usage text of a stream that
+        // failed, and those are told apart by what happens next: a stream that failed is gone at
+        // once. So this counts only if the stream is still going a moment from now.
+        if (held || over) return;
+        held = setTimeout(() => { held = null; if (!over) onLine?.(line); }, aliveMs);
+      });
+      let quietUntil = 0;
+      createInterface({ input: p.stderr }).on("line", (line) => {
+        const said = firstLine(line);
+        if (!said) return;
+        const t = Date.now();
+        if (t >= quietUntil) onStderr?.(said);
+        quietUntil = t + 250;   // what follows at once is the rest of the same message
+      });
+      p.on("error", (e) => { end(); onError?.(e); });
+      p.on("close", (code) => { end(); onClose?.(code); });
       return p;
     },
   };

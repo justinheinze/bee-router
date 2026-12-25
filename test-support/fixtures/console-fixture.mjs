@@ -665,7 +665,8 @@ try {
     setClock(T - 30_000);
     await router.once();
   }
-  if (BEE !== "ok") p.setWorld((w) => { w.fail = BEE; if (BEE === "down") w.streamExit = 1; });
+  // With Bee out of reach its live stream fails as well, and says why, as the real CLI does.
+  if (BEE !== "ok") p.setWorld((w) => { w.fail = BEE; w.streamFail = BEE === "login" ? 'Not logged in. Run "bee login" first.' : "Stream failed: 503 Service Unavailable"; });
 
   behind = 0;
   live = true;

@@ -36,11 +36,12 @@ const tag = (key) => { const { type, id } = parseKey(key); return type === "conv
  * loaded: what loadConfig() returned.
  * options: backfill is the first run's --backfill; echo is false for a silent log, or a function that prints a line;
  *   the rest are for tests.
- *   timing: { settleMs, reconnectSeconds } how long after a stream event to read Bee, and how soon to reconnect
+ *   timing: { settleMs, reconnectSeconds, aliveMs } how long after a stream event to read Bee, how soon to
+ *     reconnect, and how long a stream has to last for the line it prints on connecting to count
  */
 export function createRouter(loaded, {
   bee: beeOverride = null, fetch: fetchImpl = null, run: runner = null, now = () => Date.now(), echo = true, backfill = false,
-  timing: { settleMs = 5000, reconnectSeconds = 5 } = {},
+  timing: { settleMs = 5000, reconnectSeconds = 5, aliveMs = 1000 } = {},
 } = {}) {
   let { cfg, raw, env } = loaded;
   const { path: configPath, dir: configDir, dataDir } = loaded;
@@ -74,7 +75,7 @@ export function createRouter(loaded, {
     destinations: [],
   };
 
-  const bee = beeOverride ?? createBee(() => cfg.bee.command, { cwd: configDir, ...(runner ? { runner } : {}) });
+  const bee = beeOverride ?? createBee(() => cfg.bee.command, { cwd: configDir, aliveMs, ...(runner ? { runner } : {}) });
   const classifier = createClassifier(() => cfg, { cwd: configDir, ...(runner ? { runner } : {}) });
   const ctx = () => ({ env, secrets, configDir, dataDir, version: VERSION, fetch: fetchImpl ?? globalThis.fetch, run: runner ?? undefined, nowMs: now, log });
   const named = (name) => ({ ...cfg.destinations[name], name });
@@ -1088,7 +1089,7 @@ export function createRouter(loaded, {
     if (stopped) return;
     const types = streamTypes();
     if (!types.length) { status.stream = "off"; clearProblem("stream"); return; }   // nothing this config routes is announced live: the regular check finds it
-    let healthy = false, ended = false;
+    let healthy = false, ended = false, why = "";
     status.stream = "connecting";
     const onEnd = (code) => {
       if (ended) return;
@@ -1097,17 +1098,19 @@ export function createRouter(loaded, {
       if (stopped) return;
       // Stopped on purpose, to listen for other types: start again at once, and it isn't a problem.
       if (streamRestart) { streamRestart = false; watchStream(); return; }
+      // One that had connected is tried again soon. One that never did is tried less and less often.
       const wait = healthy ? reconnectSeconds : Math.min(backoff * 2, 300);
       status.stream = "reconnecting";
-      // A blip is normal. It only becomes an alert if it lasts alerts.afterMinutes.
-      if (!state.problems.stream) {
-        problem("stream", "the live connection to Bee is down",
-          `\`bee stream\` keeps ending (last exit code ${code}), so new items only arrive with the check every ${cfg.bee.pollSeconds} seconds, if at all.\n\nCheck \`bee status\` and the router's log.`);
-      }
+      // A blip is normal. It only becomes an alert if it lasts alerts.afterMinutes: the problem keeps
+      // the time it began, whatever the latest try had to say.
+      problem("stream", "the live connection to Bee is down",
+        `\`bee stream\` keeps ending (last exit code ${code}${why ? `: ${why}` : ""}), so new items only arrive with the check every ${cfg.bee.pollSeconds} seconds, if at all.\n\nCheck \`bee status\` and the router's log.`);
       log(`bee stream ended (${code}); reconnecting in ${wait}s`);
       streamRetry = setTimeout(() => watchStream(wait), wait * 1000);
     };
     streamProc = bee.stream(types, {
+      // A sign of life: an event, or the line the CLI prints on connecting. Never the usage text it
+      // prints as it fails, which bee.mjs tells apart.
       onLine: () => {
         if (stopped) return;   // a last line from a stream being closed: nothing is written after stop()
         if (!healthy) { status.stream = "connected"; status.streamSince = new Date(now()).toISOString(); clearProblem("stream"); }
@@ -1116,7 +1119,7 @@ export function createRouter(loaded, {
         clearTimeout(debounce);
         debounce = setTimeout(sweep, settleMs);   // let Bee finish writing the summary
       },
-      onStderr: (d) => log(`bee stream: ${d.trim().slice(0, 300)}`),
+      onStderr: (line) => { why = line; log(`bee stream: ${line}`); },
       onError: (e) => { log(`bee stream couldn't start: ${e.message}`); setTimeout(() => onEnd(null), 200); },
       onClose: onEnd,
     });

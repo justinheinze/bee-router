@@ -6,7 +6,10 @@
 // world.json: { timezone, conversations: [full conversation objects], todos, journals,
 //               daily_summaries, facts, clusters,
 //               fail: "login" | "down" | any other reason, word for word | null, failOnly: "todos" | … | null,
-//               streamExit: code | null, log: file each call is written to }
+//               streamHello: what is printed on connecting: nothing given → a blank line, "json" → an
+//                            event, "none" → nothing at all, any other text → that text,
+//               streamFail: reason | null (the stream fails with it), streamExit: code | null (it ends without a word),
+//               log: file each call is written to }
 // Everything is made up. Nothing here talks to Bee.
 //
 // It fails the way the real CLI does (0.9.0, watched against a made-up server): the reason on
@@ -24,7 +27,9 @@ const out = (v) => { process.stdout.write(JSON.stringify(v) + "\n"); };
 const w = world();
 if (w.log) appendFileSync(w.log, argv.join(" ") + "\n");
 
-const usage = (group) => `bee ${group} list [--limit N] [--cursor <cursor>] [--json]\nbee ${group} get <id> [--json]\n\nList ${group}.\n`;
+const usage = (group) => (group === "stream"
+  ? "bee stream\nbee stream --types <list>\nbee stream --json\n\nStream events as they happen.\n"
+  : `bee ${group} list [--limit N] [--cursor <cursor>] [--json]\nbee ${group} get <id> [--json]\n\nList ${group}.\n`);
 /** Fails as the real CLI does: the reason on stderr, the usage on stdout, exit code 1. */
 const fail = (reason, group = argv[0]) => { writeSync(2, `${reason}\n`); writeSync(1, usage(group)); process.exit(1); };
 const REASONS = { login: 'Not logged in. Run "bee login" first.', down: "Request failed with status 503" };
@@ -85,14 +90,21 @@ if (group === "conversations" && verb === "list") {
 } else if (group === "me") {
   out({ id: 1, first_name: "Test", last_name: "Person", timezone: w.timezone ?? "America/Chicago" });
 } else if (group === "stream") {
-  // One line at once, then one more each time the world's streamTick changes. Ends if the world says so.
-  if (w.streamExit != null) process.exit(w.streamExit);
-  out({ timestamp: Date.now() });
+  // What the real CLI prints: on connecting, whatever the server's hello carries, which is a blank
+  // line when that is nothing; then one line of JSON an event. Here an event comes each time the
+  // world's streamTick changes. It fails, or ends, when the world says so: at the start or later.
+  const over = (now) => {
+    if (now.streamFail != null) fail(now.streamFail, "stream");
+    if (now.streamExit != null) process.exit(now.streamExit);
+  };
+  over(w);
+  if (w.streamHello === "json") out({ timestamp: Date.now() });
+  else if (w.streamHello !== "none") process.stdout.write(`${w.streamHello ?? ""}\n`);
   let tick = w.streamTick ?? 0;
   setInterval(() => {
     let now;
     try { now = world(); } catch { return; }
-    if (now.streamExit != null) process.exit(now.streamExit);
+    over(now);
     if ((now.streamTick ?? 0) !== tick) { tick = now.streamTick ?? 0; out({ conversation_id: now.streamId ?? 0, short_summary: "updated" }); }
   }, 50);
 } else {
