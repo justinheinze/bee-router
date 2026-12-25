@@ -965,6 +965,46 @@ test("with no alert destination, the alert test says how to add one", async () =
   } finally { await s.cleanup(); }
 });
 
+test("a result that will never come isn't waited for: a day with nothing known, or results turned off", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(conv({ id: 5190 }));
+    s.record(conv({ id: 5191 }));
+    await r.once();
+    // Both went to the agent while its results could be read (the test puts that on record by hand).
+    const waiting = () => ({ status: "pending", ref: null, result: null });
+    const follow = (id) => r.snapshot().activity.find((a) => a.id === String(id)).deliveries.find((d) => d.destination === "agent").follow;
+    r.state().items[key(5190)].to.agent.follow = waiting();
+    r.state().items[key(5191)].to.agent.follow = waiting();
+    assert.deepEqual([follow(5190), follow(5191)], ["pending", "pending"]);
+
+    // The agent's database isn't there to read. For a day it might come back, so it keeps looking.
+    s.clock.t += 23 * 60 * MIN;
+    await r.probeFollowUps();
+    assert.deepEqual([follow(5190), follow(5191)], ["pending", "pending"]);
+    // After that it stops, and stops saying that the agent is working on it.
+    s.clock.t += 2 * 60 * MIN;
+    await r.probeFollowUps();
+    assert.deepEqual([follow(5190), follow(5191)], [null, null]);
+    assert.equal(s.p.json("data", "state.json").items[key(5190)].to.agent.follow, null);
+    assert.equal(r.state().items[key(5190)].to.agent.status, "delivered");
+    assert.deepEqual(r.snapshot().status.problems, []);
+
+    // Results turned off in the config: there is nothing to wait for, at once.
+    s.record(conv({ id: 5192 }));
+    await r.once();
+    r.state().items[key(5192)].to.agent.follow = waiting();
+    const raw = s.p.json("bee-router.json");
+    raw.destinations.agent.results = false;
+    writeFileSync(s.p.configPath, JSON.stringify(raw));
+    r.reload();
+    await r.probeFollowUps();
+    assert.equal(follow(5192), null);
+  } finally { await s.cleanup(); }
+});
+
 test("what the agent answered is read back, shown, and added to the archived file", async (t) => {
   let sqlite;
   try { sqlite = await import("node:sqlite"); } catch { t.skip("this Node has no node:sqlite"); return; }

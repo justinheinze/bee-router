@@ -516,14 +516,18 @@ export function createRouter(loaded, {
         const f = del.follow;
         if (!f || del.status !== "delivered" || f.status === "ok" || f.dismissed) continue;
         const pk = `run:${key}:${name}`;
+        // Nothing more will be learnt about it: what is on record is that the destination took it,
+        // and "working on it" would never end.
+        const unknown = () => { if (f.status === "pending" || f.status === "running") { del.follow = null; changed = true; } };
         // A day old with no alert open about it: stop looking.
-        if (!state.alerts[pk] && !state.problems[pk] && now() - Date.parse(del.at) > 24 * 3_600_000) continue;
+        if (!state.alerts[pk] && !state.problems[pk] && now() - Date.parse(del.at) > 24 * 3_600_000) { unknown(); continue; }
         const d = cfg.destinations[name] ? named(name) : null;
         const adapter = d ? adapterFor(d.type) : null;
         if (!adapter?.probe) continue;
         let v;
         try { v = await adapter.probe(d, { key, id: rec.id, deliveredAt: del.at, title: rec.title }, ctx()); }
         catch (e) { log(`couldn't read what ${name} did with ${tag(key)}: ${e.message}`); continue; }
+        if (v === false) { unknown(); continue; }   // results were turned off for this destination
         if (!v) continue;
         const next = { status: v.status, ref: v.ref ?? null, result: v.result ?? f.result ?? null };
         if (f.status !== next.status || f.ref !== next.ref || f.result !== next.result) {

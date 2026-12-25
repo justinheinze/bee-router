@@ -785,7 +785,8 @@ test("hermes: the result line is read from Hermes's own database, read only", as
     assert.deepEqual(await hermes.probe(d, delivered, ctxFor(dir, { nowMs: () => NOW + 60_000 })), { status: "ok", result: "Tasks: added TASK-42 (send pricing to Dana)", ref: "run1", alert: false });
     db.prepare("update sessions set end_reason = ? where id = ?").run("startup_orphan_reap", "run1");
     assert.deepEqual(await hermes.probe(d, delivered, ctxFor(dir, { nowMs: () => NOW + 60_000 })), { status: "failed", result: "Hermes run failed (startup_orphan_reap)", ref: "run1", alert: true });
-    assert.equal(await hermes.probe({ ...d, results: false }, delivered, ctxFor(dir)), null);
+    // Turned off: not "can't tell just now" (null), but "there is nothing to wait for".
+    assert.equal(await hermes.probe({ ...d, results: false }, delivered, ctxFor(dir)), false);
     db.close();
   } finally { await rx.close(); rmSync(dir, { recursive: true, force: true }); }
 });

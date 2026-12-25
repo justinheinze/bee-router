@@ -8,7 +8,8 @@
 //                                and the item waits without using up an attempt.
 //   preview(dest, envelope, ctx) what deliver would send, for `bee-router test`
 //   check(dest, ctx)             optional: is it reachable right now?
-//   probe(dest, delivery, ctx)   optional: what became of a delivery later on
+//   probe(dest, delivery, ctx)   optional: what became of a delivery later on. null when that
+//                                can't be told just now, false when there is nothing to wait for.
 //
 // dest is the config entry plus its name. ctx is { env, secrets, configDir, dataDir, version, fetch, nowMs, log }.
 

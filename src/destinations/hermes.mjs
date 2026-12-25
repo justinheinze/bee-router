@@ -154,11 +154,13 @@ export default {
 
   /**
    * Looks up the run a delivery started. delivery: { id, deliveredAt }.
-   * Returns { status, result, ref, alert }, or null when Hermes's database can't be read here.
+   * Returns { status, result, ref, alert }; null when Hermes's database can't be read here just
+   * now; false when results are turned off, so there is nothing to wait for.
    */
   async probe(d, delivery, ctx) {
+    if (d.results === false) return false;
     const path = dbPath(d, ctx);
-    if (d.results === false || !existsSync(path)) return null;
+    if (!existsSync(path)) return null;
     const sqlite = await loadSqlite();
     if (!sqlite) return null;
     const deliveredAtMs = Date.parse(delivery.deliveredAt);
