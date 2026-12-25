@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { statSync, existsSync, readdirSync } from "node:fs";
 import { main, parseArgs } from "../src/cli.mjs";
 import { VERSION } from "../src/version.mjs";
-import { conv, sampleRaw, receiver, project, until, sleep, tmp, BIN, FAKE_CLASSIFIER, readFileSync, writeFileSync, rmSync, join } from "./helpers.mjs";
+import { conv, sampleRaw, receiver, held, project, until, sleep, tmp, BIN, FAKE_CLASSIFIER, readFileSync, writeFileSync, rmSync, join } from "./helpers.mjs";
 
 const MIN = 60_000;
 
@@ -472,6 +472,62 @@ test("run watches Bee, serves the console, holds its data folder, and stops clea
   } finally {
     child.kill("SIGKILL");
     await hook.close();
+    p.cleanup();
+  }
+});
+
+test("told to stop, run lets the delivery under way finish; a second signal ends it at once", async () => {
+  const slow = await held();
+  const p = project({ config: { destinations: { hook: { type: "webhook", url: `${slow.url}/in` } } } });
+  const lockFile = join(p.dir, "data", "router.lock");
+  const queuedFor = () => { try { return readdirSync(join(p.dir, "data", "queue", "hook")); } catch { return []; } };
+  const children = [];
+  const start = () => {
+    const child = spawn(process.execPath, [BIN, "run", "--no-console", "--config", p.configPath], { stdio: ["ignore", "pipe", "pipe"] });
+    const o = { child, out: "", gone: false };
+    child.stdout.on("data", (d) => { o.out += d; });
+    child.stderr.on("data", (d) => { o.out += d; });
+    o.exited = new Promise((r) => child.on("exit", (code, signal) => { o.gone = true; r({ code, signal }); }));
+    children.push(child);
+    return o;
+  };
+  try {
+    // A first pass, so that what Bee records next counts as new. Bee's account only changes while
+    // no router is running: each start below finds its conversation in its first look.
+    assert.equal((await cli(["once"], { cwd: p.dir })).code, 0);
+    p.setWorld((w) => { w.conversations.push(justNow({ id: 8601, short_summary: "Under way" })); });
+    const first = start();
+    await until(() => slow.requests.length === 1, { timeoutMs: 15_000, what: "the send" });
+
+    // Told to stop while the destination is still answering: it waits, holding its data folder.
+    first.child.kill("SIGTERM");
+    await sleep(300);
+    assert.equal(first.gone, false, "it waits for the send under way");
+    assert.equal(p.json("data", "router.lock").pid, first.child.pid);
+    slow.answer();
+    assert.deepEqual(await first.exited, { code: 0, signal: null });
+    assert.equal(p.json("data", "state.json").items["conversation-8601"].to.hook.status, "delivered");
+    assert.deepEqual(queuedFor(), []);
+    assert.ok(!existsSync(lockFile));
+    // So the next start has nothing to send again.
+    assert.equal((await cli(["once"], { cwd: p.dir })).code, 0);
+    assert.equal(slow.requests.length, 1);
+
+    // A second signal doesn't wait. What was under way stays queued, and the folder is given back.
+    p.setWorld((w) => { w.conversations.push(justNow({ id: 8602, short_summary: "Cut short" })); });
+    const second = start();
+    await until(() => slow.requests.length === 2, { timeoutMs: 15_000, what: "the second send" });
+    second.child.kill("SIGTERM");
+    await sleep(150);
+    assert.equal(second.gone, false);
+    second.child.kill("SIGTERM");
+    assert.deepEqual(await second.exited, { code: 0, signal: null });
+    assert.equal(p.json("data", "state.json").items["conversation-8602"].to.hook.status, "waiting");
+    assert.deepEqual(queuedFor(), ["conversation-8602.json"]);
+    assert.ok(!existsSync(lockFile));
+  } finally {
+    for (const child of children) child.kill("SIGKILL");
+    await slow.close();
     p.cleanup();
   }
 });

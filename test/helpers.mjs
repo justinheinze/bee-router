@@ -1,6 +1,6 @@
 // Shared by the tests. Every name, place and conversation in the tests is made up.
 
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -138,6 +138,25 @@ export async function receiver(respond = null) {
   };
 }
 
+/** A receiver that holds each request until the test answers it: answer(status, body). */
+export async function held() {
+  const requests = [], open = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", () => {
+      requests.push({ json: JSON.parse(body) });
+      open.push((status = 200, out = { ok: true }) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(out)); });
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`, requests,
+    answer: (...a) => open.shift()(...a),
+    close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }),
+  };
+}
+
 /**
  * A folder with a config, a .env and a pretend Bee account.
  * config: the raw config (bee.command is pointed at the fake Bee CLI); env: the .env file; world: what Bee has.
@@ -147,7 +166,8 @@ export function project({ config, env = {}, world = {} } = {}) {
   const configPath = join(dir, "bee-router.json");
   const worldPath = join(dir, "world.json");
   const w = { timezone: "America/Chicago", conversations: [], todos: [], journals: [], daily_summaries: [], facts: [], clusters: [], ...world };
-  const save = () => writeFileSync(worldPath, JSON.stringify(w));
+  // Written beside it and moved into place: the pretend Bee CLI never reads half a file.
+  const save = () => { writeFileSync(`${worldPath}.new`, JSON.stringify(w)); renameSync(`${worldPath}.new`, worldPath); };
   save();
   const raw = { ...config, bee: { finalizeGraceSeconds: 0, ...(config.bee ?? {}), command: ["node", FAKE_BEE, "--world", worldPath] } };
   writeFileSync(configPath, JSON.stringify(raw, null, 2));

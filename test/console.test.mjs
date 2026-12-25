@@ -59,7 +59,7 @@ async function setup({ change = (c) => c, world = {} } = {}) {
   const server = startConsole(router, { port: 0, pagePath: page, allowHosts: ["box.tailnet.example:4747"] });
   const port = await server.ready;
   const cleanup = async () => {
-    router.stop();
+    await router.stop();
     server.closeAllConnections?.();
     await new Promise((r) => server.close(r));
     await docs.close(); await agent.close(); await pager.close();

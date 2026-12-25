@@ -491,6 +491,10 @@ of the exact body with your secret. Other schemes, for receivers that already ch
   `data/failed/<destination>/` back to `data/queue/<destination>/` is the same retry, and deleting
   the file gives up on it.
 - **Not set up** (a `${SETTING}` is missing): the items wait until it is.
+- **Stopped while sending** (Ctrl-C, or the service being stopped or restarted): the delivery under
+  way gets up to ten seconds to finish and be recorded, so it isn't sent again at the next start.
+  One that takes longer is sent again then, with the same `delivery_id`. Everything else stays
+  queued, and no retry is used.
 - Every delivery, retry and failure is a line in `data/deliveries.jsonl`.
 - The router remembers what it has handled for `delivery.historyDays` (90), so nothing is sent twice.
 

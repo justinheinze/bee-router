@@ -4,9 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { statSync, existsSync, readdirSync, appendFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { createRouter } from "../src/router.mjs";
-import { conv, said, words, sampleRaw, receiver, project, until, sleep, T0, EXPO, VENUE, FAKE_MCP, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "./helpers.mjs";
+import { run, ProcessError } from "../src/proc.mjs";
+import { conv, said, words, sampleRaw, receiver, held, project, until, sleep, T0, EXPO, VENUE, FAKE_MCP, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "./helpers.mjs";
 
 const MIN = 60_000;
 const ENV = { DOCS_TOKEN: "tok-1234567890", HERMES_SECRET: "hermes-secret-9", TASKS_API_KEY: "tasks-key-4242" };
@@ -38,7 +38,8 @@ async function setup({ change, env = ENV, world = {}, options = {} } = {}) {
     routers.push(r);
     return r;
   };
-  const cleanup = async () => { for (const r of routers) r.stop(); await docs.close(); await agent.close(); p.cleanup(); };
+  // stop() is waited for: what a router has under way finishes before its folder is taken away.
+  const cleanup = async () => { await Promise.all(routers.map((r) => r.stop())); await docs.close(); await agent.close(); p.cleanup(); };
   /** Adds a conversation that started a minute after "now" and puts the clock after its end. */
   const record = (c) => {
     const start = clock.t + MIN;
@@ -53,24 +54,6 @@ async function setup({ change, env = ENV, world = {}, options = {} } = {}) {
 
 const key = (id) => `conversation-${id}`;
 
-/** A receiver that holds each request until the test answers it. */
-async function held() {
-  const requests = [], open = [];
-  const server = createServer((req, res) => {
-    let body = "";
-    req.on("data", (d) => { body += d; });
-    req.on("end", () => {
-      requests.push({ json: JSON.parse(body) });
-      open.push((status = 200, out = { ok: true }) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(out)); });
-    });
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return {
-    url: `http://127.0.0.1:${server.address().port}`, requests,
-    answer: (...a) => open.shift()(...a),
-    close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }),
-  };
-}
 const journal = (p) => p.read("data", "deliveries.jsonl").trim().split("\n").map((l) => JSON.parse(l));
 const queued = (p, dest) => { try { return readdirSync(join(p.dir, "data", "queue", dest)).filter((f) => f.endsWith(".json")); } catch { return []; } };
 
@@ -1352,9 +1335,100 @@ test("running: the live stream wakes it, a dropped stream is reconnected, and st
     s.p.setWorld((w) => { w.streamExit = null; });
     await until(() => r.status.stream === "connected", { what: "the stream to reconnect" });
     assert.deepEqual(r.snapshot().status.problems, []);
-    r.stop();
-    await sleep(100);
+    await r.stop();
     assert.equal(r.status.stream, "connected");   // stopping is not an error
+    assert.deepEqual(r.snapshot().status.problems, []);
+  } finally { await s.cleanup(); }
+});
+
+test("stop() waits for the delivery under way and records it; nothing new is begun, and a send the shutdown cut short costs no try", async () => {
+  const slow = await held();
+  const s = await setup({ change: (c) => { c.destinations.slow = { type: "webhook", url: `${slow.url}/hook` }; c.routes.Personal = { to: "slow" }; return c; } });
+  const lockFile = join(s.p.dir, "data", "router.lock");
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(conv({ id: 5170 }));
+    s.record(conv({ id: 5171 }));
+    const started = r.start();   // its first look takes both in and begins to deliver them
+    await until(() => slow.requests.length === 1, { what: "the first send" });
+
+    let done = false;
+    const stopped = r.stop().then(() => { done = true; });
+    await sleep(80);
+    assert.equal(done, false, "the send under way is waited for");
+    assert.ok(existsSync(lockFile), "and the data folder is held meanwhile");
+    slow.answer();
+    await stopped;
+    await started;
+    // The one that had gone out is on record. The other was never begun: it waits for the next start.
+    assert.equal(s.p.json("data", "state.json").items[key(5170)].to.slow.status, "delivered");
+    assert.equal(r.state().items[key(5171)].to.slow.status, "waiting");
+    assert.deepEqual(queued(s.p, "slow"), ["conversation-5171.json"]);
+    assert.ok(!existsSync(lockFile));
+
+    // A stopped router begins nothing: no look, no delivery, no alert.
+    await r.sweep();
+    await r.drain();
+    await r.checkAlerts();
+    await sleep(50);
+    assert.equal(slow.requests.length, 1);
+
+    // The next start sends what was left, and doesn't send the first one again.
+    const next = s.make();
+    const running = next.start();
+    await until(() => slow.requests.length === 2, { what: "the other one's send" });
+    // This time the destination fails as the router is going down: that isn't held against the item.
+    const ending = next.stop();
+    slow.answer(500, { error: "going down" });
+    await ending;
+    await running;
+    assert.deepEqual(slow.requests.map((q) => q.json.id), ["5170", "5171"]);
+    assert.equal(next.state().items[key(5171)].to.slow.status, "waiting");
+    assert.deepEqual(next.state().attempts, {});
+    assert.deepEqual(next.state().retryAfter, {});
+    assert.deepEqual(next.state().problems, {});
+    assert.ok(next.LOG.some((l) => l.includes("#5171: the delivery to slow was cut short by the router stopping")));
+    assert.deepEqual(queued(s.p, "slow"), ["conversation-5171.json"]);
+
+    // And the start after that delivers it.
+    const last = s.make();
+    const pass = last.once();
+    await until(() => slow.requests.length === 3, { what: "the send after the restart" });
+    slow.answer();
+    await pass;
+    assert.equal(last.state().items[key(5171)].to.slow.status, "delivered");
+    assert.deepEqual(queued(s.p, "slow"), []);
+  } finally { await s.cleanup(); await slow.close(); }
+});
+
+test("a conversation being sorted when the router is stopped is left for the next start to decide", async () => {
+  let asked = 0, end;
+  const cut = new Promise((_, reject) => { end = reject; });
+  // The sorter is asked and gives no answer until the test ends it, as a shutdown would.
+  const gated = (cmd, args, opts) => (args.includes(FAKE_CLASSIFIER) ? (asked++, cut) : run(cmd, args, opts));
+  const s = await setup({ change: (c) => { c.rules.classifier = { type: "command", run: ["node", FAKE_CLASSIFIER], label: "the sorter" }; return c; } });
+  try {
+    const r = s.make({ run: gated });
+    await r.once();
+    s.record(conv({ id: 5180, summary: "[work] pricing call" }));
+    const started = r.start();
+    await until(() => asked === 1, { what: "the sorter to be asked" });
+    const stopped = r.stop();
+    end(new ProcessError("the sorter was ended (SIGTERM)"));
+    await stopped;
+    await started;
+    // A sorter that fails is otherwise taken as "not sure", and the conversation goes to the fallback. Not now.
+    assert.equal(r.state().items[key(5180)], undefined);
+    assert.equal(s.p.json("data", "state.json").items[key(5180)], undefined);
+    assert.deepEqual([queued(s.p, "docs"), queued(s.p, "agent")], [[], []]);
+    assert.deepEqual(r.state().problems, {});
+
+    // The next start asks again, and this time is answered.
+    const next = s.make();
+    await next.once();
+    assert.equal(next.state().items[key(5180)].route, "Work");
+    assert.equal(next.state().items[key(5180)].why, "the sorter's call");
   } finally { await s.cleanup(); }
 });
 
@@ -1396,7 +1470,7 @@ test("one router per data folder: a second process is refused, a crashed one's l
     assert.ok(!existsSync(join(dataDir, "router.lock")));
     await r.start();
     assert.equal(JSON.parse(readFileSync(join(dataDir, "router.lock"), "utf8")).pid, process.pid);
-    r.stop();
+    await r.stop();
     assert.ok(!existsSync(join(dataDir, "router.lock")));
   } finally { await s.cleanup(); }
 });

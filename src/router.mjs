@@ -98,6 +98,18 @@ export function createRouter(loaded, {
   const state = loadState();
   const saveState = () => writeJson(paths.state, state, 0o600);
 
+  // What is under way. stop() waits for it, so a delivery that has already been sent is recorded
+  // as delivered instead of being sent a second time at the next start. Once stopped, nothing new
+  // is begun.
+  let stopped = false, underWay = 0;
+  const whenIdle = [];
+  async function busy(work) {
+    underWay++;
+    try { return await work(); }
+    finally { if (--underWay === 0) for (const done of whenIdle.splice(0)) done(); }
+  }
+  const unlessStopped = (work) => (stopped ? Promise.resolve() : busy(work));
+
   function journal(entry) {
     try {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -209,7 +221,8 @@ export function createRouter(loaded, {
 
   let alerting = false;
   /** Sends the alerts that are due and closes the ones whose problem is gone. */
-  async function checkAlerts() {
+  function checkAlerts() { return unlessStopped(checkAlertsNow); }
+  async function checkAlertsNow() {
     if (alerting || !alertTargets().length) return;
     alerting = true;
     try {
@@ -372,7 +385,8 @@ export function createRouter(loaded, {
   }
 
   let draining = false, drainAgain = false;
-  async function drain() {
+  function drain() { return unlessStopped(drainNow); }
+  async function drainNow() {
     if (draining) { drainAgain = true; return; }
     draining = true;
     try {
@@ -388,6 +402,7 @@ export function createRouter(loaded, {
         if (k.startsWith("dest:") && (!cfg.destinations[name] || !waiting())) clearProblem(k);
       }
       for (const name of list(paths.queue)) {
+        if (stopped) break;
         if (name.startsWith(".")) continue;
         const files = jobFiles(join(paths.queue, name));
         if (!files.length) continue;
@@ -400,6 +415,7 @@ export function createRouter(loaded, {
         if (!readiness(named(name), ctx()).ready) continue;
 
         for (const file of files) {
+          if (stopped) break;   // what is left stays queued for the next start
           const key = file.slice(0, -5);
           const ak = `${name}/${key}`;
           if (state.retryAfter[ak] && now() < state.retryAfter[ak]) continue;
@@ -411,6 +427,12 @@ export function createRouter(loaded, {
             clearProblem(`failed:${key}:${name}`);
           } catch (e) {
             const message = redact(e?.message ?? String(e), secrets);
+            if (stopped) {
+              // Cut short by the shutdown (a program it had started was ended with it, say): not the
+              // item's fault and not the destination's. It stays queued, with no attempt used.
+              log(`${tag(key)}: the delivery to ${name} was cut short by the router stopping (${message}); it stays queued`);
+              break;
+            }
             if (e?.overtaken) {
               // The item was sent again while this was under way; what failed is the copy it replaced.
               log(`${tag(key)}: the earlier send to ${name} failed after it was sent again (${message})`);
@@ -479,7 +501,8 @@ export function createRouter(loaded, {
   // ---------------------------------------------------------------- what happened after a delivery
   // Some destinations can say later how it went (Hermes: the line its run ended with).
 
-  async function probeFollowUps() {
+  function probeFollowUps() { return unlessStopped(probeFollowUpsNow); }
+  async function probeFollowUpsNow() {
     let changed = false;
     // A run's problem ends with the delivery it is about: sent again, forgotten, dismissed, or its destination removed.
     for (const k of Object.keys(state.problems)) {
@@ -703,6 +726,9 @@ export function createRouter(loaded, {
   async function handleConversation(c) {
     const a = about(c, cfg.timeZone);
     const r = await decide(c, { cfg, override: state.override, classifier, nowMs: now() });
+    // Stopped while it was being decided: a sorter cut short by the shutdown reads like one that
+    // wasn't sure. Nothing is recorded, and the next start decides it afresh.
+    if (stopped) return null;
     const key = keyOf("conversation", c.id);
     const base = {
       type: "conversation", id: String(c.id), title: c.short_summary ?? "", at: new Date(now()).toISOString(),
@@ -768,6 +794,7 @@ export function createRouter(loaded, {
   let beeRefused = false;
   function beeTrouble(what, e) {
     beeRefused = true;
+    if (stopped) return;   // a look cut short by the shutdown says nothing about Bee
     if (isLoginError(e)) {
       problem("bee", "the Bee login has expired", `The router can't read Bee: ${e.message}\n\nRun \`bee login\` on the machine the router runs on. What Bee records meanwhile is picked up afterwards.`);
     } else {
@@ -786,6 +813,7 @@ export function createRouter(loaded, {
     }
     let waiting = false;
     for (const item of found) {
+      if (stopped) break;
       try {
         const { conversation: c } = await bee.json("conversations", "get", String(item.id));
         if (!c) continue;
@@ -813,6 +841,7 @@ export function createRouter(loaded, {
       let res;
       try { res = await bee.json(...t.list, "--limit", "50", ...(cursor ? ["--cursor", cursor] : [])); }
       catch (e) { beeTrouble(t.plural, e); throw e; }
+      if (stopped) return;   // found again at the next start
       if (res.timezone) state.beeTimeZone = res.timezone;
       const items = Array.isArray(res[t.key]) ? res[t.key] : [];
       // The first time a type is looked at, what is already there is left alone (unless --backfill).
@@ -876,8 +905,9 @@ export function createRouter(loaded, {
     if (changed) saveState();
   }
 
-  let sweeping = false, again = false, stopped = false;
-  async function sweep() {
+  let sweeping = false, again = false;
+  function sweep() { return unlessStopped(sweepNow); }
+  async function sweepNow() {
     if (sweeping) { again = true; return; }
     sweeping = true;
     status.lastSweepAt = new Date(now()).toISOString();
@@ -886,12 +916,13 @@ export function createRouter(loaded, {
     try {
       if (routesFor(cfg, "conversation").length) await sweepConversations();
       for (const type of SIMPLE_TYPES) {
-        try { await sweepSimple(type); } catch (e) { log(`couldn't check Bee's ${TYPES[type].plural}: ${e.message}`); }
+        if (stopped) break;
+        try { await sweepSimple(type); } catch (e) { if (!stopped) log(`couldn't check Bee's ${TYPES[type].plural}: ${e.message}`); }
       }
     } catch (e) {
-      log(`sweep failed: ${e.message}`);
+      if (!stopped) log(`sweep failed: ${e.message}`);
     } finally {
-      if (!beeRefused) clearProblem("bee");
+      if (!beeRefused && !stopped) clearProblem("bee");
       sweeping = false;
       await drain();
       if (again && !stopped) { again = false; setTimeout(sweep, 1000); }
@@ -1067,11 +1098,18 @@ export function createRouter(loaded, {
     }
   }
 
+  /**
+   * Ends the watching, for good: a stopped router isn't started again. Nothing new is begun, and
+   * what is under way finishes first, so that a delivery which has already gone out is on record
+   * and isn't sent a second time at the next start. Returns a promise for that; with nothing
+   * under way, everything is done by the time stop() returns. The lock is held until then.
+   */
   function stop() {
     stopped = true;
     for (const t of [tickTimer, streamRetry, debounce, finalizeTimer]) clearTimeout(t);
     if (streamProc) { try { streamProc.kill(); } catch {} }
-    unlock();
+    if (!underWay) { unlock(); return Promise.resolve(); }
+    return new Promise((done) => whenIdle.push(() => { unlock(); done(); }));
   }
 
   // ---------------------------------------------------------------- trying things out
@@ -1264,7 +1302,7 @@ export function createRouter(loaded, {
     updateConfig, sweep: () => sweep(), retry, resend, dismiss, setOverride, getConversation, getBeeLocations,
     checkDestinations: (o) => checkDestinations(o),
     // for the command line
-    start, once, stop, reload, init, lock, bee, plan, deliverPlan, dryRun, alertTest, drain, probeFollowUps, checkAlerts,
+    start, once, stop, reload, init, lock, unlock, bee, plan, deliverPlan, dryRun, alertTest, drain, probeFollowUps, checkAlerts,
     // for tests
     state: () => state, cfg: () => cfg, paths, problems: () => state.problems, handleConversation, sweepSimple,
   };

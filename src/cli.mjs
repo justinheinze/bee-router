@@ -49,6 +49,9 @@ Options
 A destination is a webhook, a command, a folder of files, an MCP tool, or Hermes Agent.
 The README has the config reference and recipes for n8n, Zapier, Make, Google Drive and more.`;
 
+// How long a stopping router waits for the delivery under way before it ends anyway.
+const STOP_WAIT_MS = 10_000;
+
 const VALUE_FLAGS = new Set(["config", "to", "route", "kind", "name", "node", "example"]);
 const BOOL_FLAGS = new Set(["backfill", "no-console", "json", "full", "quiet", "deliver", "sample", "force", "list", "no-start", "help", "version"]);
 
@@ -114,17 +117,28 @@ export async function main(argv, { out = (s = "") => process.stdout.write(`${s}\
       case "run": {
         const loaded = load();
         const router = createRouter(loaded, { backfill: Boolean(flags.backfill), echo: flags.quiet ? false : out });
-        let server = null;
-        const stop = () => { router.stop(); server?.close(); server?.closeAllConnections?.(); };
+        let server = null, stopping = false;
+        const closeConsole = () => { server?.close(); server?.closeAllConnections?.(); };
+        // Stopping lets the delivery under way finish, so it is on record and isn't sent a second
+        // time at the next start. Not for long, and a second signal ends it at once.
+        const endNow = () => { router.unlock(); process.exit(0); };
+        const shutDown = () => {
+          if (stopping) endNow();
+          stopping = true;
+          closeConsole();
+          const limit = setTimeout(endNow, STOP_WAIT_MS);
+          router.stop().then(() => { clearTimeout(limit); process.exit(0); });
+        };
         process.on("SIGHUP", () => { try { router.reload(); } catch (e) { router.log(`the config wasn't read again: ${e.message}`); } });
-        process.on("SIGINT", () => { stop(); process.exit(0); });
-        process.on("SIGTERM", () => { stop(); process.exit(0); });
+        process.on("SIGINT", shutDown);
+        process.on("SIGTERM", shutDown);
         try {
           router.lock();   // before the console: a second router on the same data stops here
           if (loaded.cfg.console.enabled !== false && !flags["no-console"]) server = startConsole(router, loaded.cfg.console);
           await router.start();
         } catch (e) {
-          stop();
+          closeConsole();
+          await router.stop();
           throw e;
         }
         return null;

@@ -623,7 +623,7 @@ let router = null, server = null, p = null, stopping = false;
 async function stop(code = 0) {
   if (stopping) return;
   stopping = true;
-  try { router?.stop(); } catch {}
+  try { await router?.stop(); } catch {}
   try { server?.closeAllConnections?.(); server?.close(); } catch {}
   try { db?.close(); } catch {}
   db = null;
