@@ -5,3 +5,6 @@ node_modules/
 /bee-router.json
 /.env
 /data/
+
+# Generated documentation
+/_site/

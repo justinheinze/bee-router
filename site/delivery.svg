@@ -1,0 +1,13 @@
+<svg class="route" viewBox="0 0 520 100" role="img" aria-label="A voice recording travels through Worker Bee to a Markdown note">
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="var(--accent)" stroke-width="2.4" stroke-dasharray="3 7" d="M83 54C122 57 150 8 183 29S163 83 164 51C165 32 198 67 228 54M294 48C345 12 368 104 429 50"/>
+    <path stroke="currentColor" stroke-width="5" d="M24 45v10m10-23v36m10-48v60m10-42v24m10-34v44m10-28v12"/>
+    <image href="bee.svg" x="234" y="21" width="54" height="54"/>
+    <g stroke="currentColor" stroke-width="2.6">
+      <path fill="var(--paper)" d="M445 23h28l14 14v37q0 4-4 4h-38q-4 0-4-4V27q0-4 4-4Z"/>
+      <path d="M473 23v14h14m-36 7h17m-17 9h25m-25 9h11"/>
+      <circle cx="486" cy="72" r="13" fill="#ffc74a" stroke="#231e15"/>
+      <path d="m480 72 4 4 8-9" stroke="#231e15"/>
+    </g>
+  </g>
+</svg>

@@ -1,9 +1,11 @@
-# bee-router
+# Worker Bee
+
+[Documentation](https://justinheinze.github.io/bee-router/) · [Recipes](#recipes) · [CLI reference](#commands)
 
 Sends what your [Bee](https://www.bee.computer) wearable records where it belongs.
 
-Bee has a command-line tool, [`@beeai/cli`](https://www.npmjs.com/package/@beeai/cli), that can list your conversations. bee-router sits on top of it:
-it watches for each conversation to finish, decides where it goes, delivers it there, and keeps
+Bee has a command-line tool, [`@beeai/cli`](https://www.npmjs.com/package/@beeai/cli), that can list your conversations. Worker Bee uses that tool through its own `bee-router` command.
+It watches for each conversation to finish, decides where it goes, delivers it there, and keeps
 trying until it arrives. "There" is whatever you configure: a webhook (n8n, Zapier, Make, your own
 server), a command-line agent, a folder of Markdown files, an MCP tool, or Hermes Agent.
 
@@ -26,26 +28,59 @@ you write, retries until the destination has it, and shows you what happened.
 
 ## Start
 
-You need Node 22 or newer and the Bee CLI, logged in, on the machine that will run the router:
+Worker Bee saves your Bee conversations as notes or sends them to a webhook or agent. Try it with a sample note on your computer before signing in to Bee.
+
+### Install Worker Bee
+
+Open a terminal on a Mac or Linux computer with Git and Node.js 22 or newer. The command you’ll use is `bee-router`.
 
 ```sh
-npm install -g @beeai/cli && bee login
+git clone https://github.com/justinheinze/bee-router.git
+cd bee-router
+npm link
 ```
 
-Then get bee-router and set it up:
+### Save a sample note
+
+These commands create a folder for your settings and save a sample conversation. If `~/bee` already exists, choose a new folder.
 
 ```sh
-git clone https://github.com/justinheinze/bee-router && cd bee-router
-npm link                    # puts `bee-router` on your PATH (or run: node bin/bee-router.mjs)
-
-mkdir ~/bee && cd ~/bee
-bee-router init             # writes bee-router.json, .env and .gitignore
-bee-router check            # is everything set up? Reads Bee, asks each destination
-bee-router dry-run          # where your latest conversations would go. Sends nothing
-bee-router test --sample    # exactly what a destination would receive, for a made-up conversation
-bee-router                  # run it
-bee-router service install  # ...or run it in the background, now and at every login
+mkdir ~/bee && cd ~/bee &&
+  bee-router init &&
+  bee-router test --sample --deliver
 ```
+
+Look for **notes: wrote** in the terminal. Open the Markdown file in `~/bee-notes` and you’ll find a summary and transcript of a fictional conversation about Northwind Logistics. The sample goes straight to the folder and won’t appear in the console.
+
+### Connect your Bee
+
+Stay in `~/bee`. Install the Bee CLI, sign in with the account you use on your phone, and check the connection. If you already have the Bee CLI and are signed in, run just the last command.
+
+```sh
+npm install -g @beeai/cli
+bee login
+bee-router check
+```
+
+### Record a conversation
+
+Start the router and leave this terminal open.
+
+```sh
+bee-router
+```
+
+Record a short note to yourself, stop recording, and let Bee finish the summary and transcript. Open [the console](http://localhost:4747) on this computer to check the delivery. The new note will be in `~/bee-notes` beside your sample. On its first run, the router leaves earlier recordings alone.
+
+To stop, press **Ctrl+C**. If you want Worker Bee to start at login, run `bee-router service install` from the same folder after stopping it.
+
+### Choose a destination
+
+Keep the [notes folder](recipes/notes.md), send conversations to a [webhook](recipes/webhooks.md), or create a [Google Doc](recipes/google-drive.md) for each recording. Before changing destinations, [review what gets shared](#before-you-point-it-at-something).
+
+If a recipe starts with `bee-router init`, use a fresh folder for that recipe. To keep using the same setup, edit `bee-router.json` and `.env` in `~/bee` instead. Run `bee-router check` and restart the router after editing.
+
+### Starter configurations
 
 `init` starts you with the smallest config there is, which writes every conversation to a folder
 as Markdown:
@@ -625,8 +660,9 @@ Queued items hold transcripts. The folder is created for you only (0700).
   nothing said in the recording is a request to it. The recipes do.
 - **The classifier sees the summary only** unless you choose otherwise, and runs with no tools.
 - **The console is for you alone.** Keep it on 127.0.0.1 or a private network.
-- **Recording people may need their consent** where you live. A spoken skip tag ("off the record")
-  keeps a conversation from going anywhere.
+- **Recording people may need their consent** where you live. To keep a conversation from being delivered,
+  first [configure a skip tag](#rules) such as "off the record". The starter config has no skip tags.
+  Saying a tag affects routing only. Bee still records the conversation.
 
 ## Recipes
 
@@ -639,6 +675,9 @@ Queued items hold transcripts. The folder is created for you only (0700).
 - [Your own classifier](recipes/classifier.md)
 
 ## Development
+
+Run `npm run docs` to build the static site in `_site/`. Open `_site/index.html` to read it locally.
+The site uses this README and the Markdown files in `recipes/`. GitHub Pages publishes changes from `main`.
 
 ```sh
 npm test                                         # no network, no Bee account: a pretend Bee CLI and local receivers

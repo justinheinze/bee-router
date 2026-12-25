@@ -16,7 +16,8 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "docs": "node site/build.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -34,7 +35,7 @@
     "type": "git",
     "url": "git+https://github.com/justinheinze/bee-router.git"
   },
-  "homepage": "https://github.com/justinheinze/bee-router#readme",
+  "homepage": "https://justinheinze.github.io/bee-router/",
   "bugs": {
     "url": "https://github.com/justinheinze/bee-router/issues"
   },
