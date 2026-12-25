@@ -188,12 +188,12 @@ test("a saved place: \"force\" decides, \"hint\" is passed to the classifier and
   const withPlaces = sample((c) => {
     c.rules.places = [
       { name: "Home", lat: 42.15, lng: -72.5, radiusMeters: 300, route: "Personal", mode: "hint" },
-      { name: "Office", lat: 37.7897, lng: -122.4014, radiusMeters: 250, route: "Work", mode: "force", kind: "note" },
+      { name: "Office", lat: 42.105, lng: -72.59, radiusMeters: 250, route: "Work", mode: "force", kind: "note" },
     ];
     c.rules.fallback = "Work";
     return c;
   });
-  const atOffice = conv({ primary_location: { address: "1 Example Plaza", latitude: 37.7897, longitude: -122.4014 } });
+  const atOffice = conv({ primary_location: { address: "1 Example Plaza", latitude: 42.105, longitude: -72.59 } });
   const forced = await decide(atOffice, { cfg: withPlaces, classifier: yes });
   assert.equal(forced.route, "Work");
   assert.equal(forced.why, "at Office");
