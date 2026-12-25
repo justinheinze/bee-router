@@ -40,6 +40,7 @@ test("docs navigation, anchors, assets and search targets resolve under a projec
   assert.match(files.get("index.html"), /data-os="windows"/);
   assert.match(files.get("index.html"), /npm\.cmd/);
   assert.match(files.get("index.html"), /bee-router\.cmd/);
+  assert.equal(files.get("CNAME")?.trim(), "workerbee.marluni.com");
 });
 
 test("every published CLI and recipe example copies exactly as written", t => {

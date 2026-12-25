@@ -1,6 +1,6 @@
 # Worker Bee
 
-[Documentation](https://justinheinze.github.io/bee-router/) · [Recipes](#recipes) · [CLI reference](#commands) · [MIT License](LICENSE)
+[Documentation](https://workerbee.marluni.com/) · [Recipes](#recipes) · [CLI reference](#commands) · [MIT License](LICENSE)
 
 Sends what your [Bee](https://www.bee.computer) wearable records where it belongs.
 
