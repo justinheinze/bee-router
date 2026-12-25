@@ -153,12 +153,16 @@ test("what the console may read never includes a destination's settings", () => 
   const c = sample((x) => {
     x.destinations.docs = { type: "webhook", url: "https://docs.example.com/hook?token=abc123", headers: { Authorization: "Bearer hunter2hunter2" } };
     x.rules.classifier = { type: "claude-cli", model: "sonnet", command: ["/opt/claude"] };
+    x.alerts = { to: "docs", afterMinutes: 45 };
+    x.delivery = { maxAttempts: 3, backoffSeconds: [30, 90], historyDays: 14 };
     return x;
   });
   const view = editableView(c);
   const text = JSON.stringify(view);
   assert.doesNotMatch(text, /abc123|hunter2|docs\.example\.com|\/opt\/claude/);
-  assert.deepEqual(Object.keys(view), ["about", "routes", "kinds", "rules", "bee"]);
+  assert.deepEqual(Object.keys(view), ["about", "routes", "kinds", "rules", "bee", "delivery", "alerts"]);
+  assert.deepEqual(view.delivery, { maxAttempts: 3, backoffSeconds: [30, 90] });
+  assert.deepEqual(view.alerts, { afterMinutes: 45 }, "how long before an alert, never where it goes");
   assert.deepEqual(view.routes, ["Work", "Personal"]);
   assert.deepEqual(view.kinds, { prospect: { label: "Prospect / Lead" }, memo: { label: "Quick voice memo" } });
   assert.deepEqual(view.rules.classifier, { type: "claude-cli", model: "sonnet" });
@@ -171,6 +175,8 @@ test("what the console may change: the rules and a few numbers, and nothing else
     about: "New words about me.",
     rules: { minWords: 10, fallback: "Work", tags: [{ phrases: ["bee work"], route: "Work" }], classifier: { model: "opus", type: "command", run: ["rm", "-rf", "/"] } },
     bee: { pollSeconds: 60, command: "/tmp/evil" },
+    delivery: { maxAttempts: 3, backoffSeconds: [30, 90], historyDays: 1 },
+    alerts: { afterMinutes: 5, to: "agent" },
     destinations: { docs: { type: "webhook", url: "https://evil.example.com" } },
     routes: { Work: { to: "agent" } },
     console: { host: "0.0.0.0" },
@@ -182,6 +188,10 @@ test("what the console may change: the rules and a few numbers, and nothing else
   assert.equal(next.rules.tags.length, 1);
   assert.deepEqual(next.rules.classifier, { model: "opus" });
   assert.deepEqual(next.bee, { pollSeconds: 60 });
+  assert.deepEqual(next.delivery, { maxAttempts: 3, backoffSeconds: [30, 90] }, "how often to try again, not how long history is kept");
+  assert.deepEqual(next.alerts, { afterMinutes: 5 }, "how long before an alert, never where it goes");
+  assert.deepEqual(cfg.alerts.to, []);
+  assert.equal(cfg.delivery.historyDays, 90);
   assert.deepEqual(next.destinations, raw.destinations);
   assert.deepEqual(next.routes, raw.routes);
   assert.equal(next.console, undefined);
@@ -193,6 +203,16 @@ test("what the console may change: the rules and a few numbers, and nothing else
   assert.throws(() => applyPatch(raw, { rules: { fallback: "Hobby" } }), /rules\.fallback: "Hobby" isn't one of your routes/);
   assert.throws(() => applyPatch(raw, { bee: { pollSeconds: 1 } }), /bee\.pollSeconds/);
   assert.throws(() => applyPatch(raw, null), /Nothing to save/);
+  // The retry numbers are numbers: what a form field holds is text until the page makes it one.
+  for (const maxAttempts of [0, 2.5, "3", null]) assert.throws(() => applyPatch(raw, { delivery: { maxAttempts } }), /delivery\.maxAttempts: 1 or more/);
+  for (const backoffSeconds of [[], [0], [60, "120"], [60, null], "60", 60]) assert.throws(() => applyPatch(raw, { delivery: { backoffSeconds } }), /delivery\.backoffSeconds: a list of waits in seconds/);
+  for (const afterMinutes of [-1, "30", null, Infinity]) assert.throws(() => applyPatch(raw, { alerts: { afterMinutes } }), /alerts\.afterMinutes: 0 or more/);
+  assert.equal(applyPatch(raw, { alerts: { afterMinutes: 0 } }).cfg.alerts.afterMinutes, 0, "0 is at once");
+  assert.deepEqual(applyPatch(raw, { delivery: { maxAttempts: 1 } }).raw.delivery, { maxAttempts: 1 });
+  // A part of the config that already has other settings keeps them.
+  const kept = applyPatch({ ...raw, alerts: { to: "docs" }, delivery: { historyDays: 14 } }, { alerts: { afterMinutes: 10 }, delivery: { backoffSeconds: [45] } });
+  assert.deepEqual(kept.raw.alerts, { to: "docs", afterMinutes: 10 });
+  assert.deepEqual(kept.raw.delivery, { historyDays: 14, backoffSeconds: [45] });
   // Clearing the model goes back to the default.
   assert.equal(applyPatch({ ...raw, rules: { ...raw.rules, classifier: { type: "claude-cli", model: "opus" } } }, { rules: { classifier: { model: "" } } }).raw.rules.classifier.model, undefined);
 });

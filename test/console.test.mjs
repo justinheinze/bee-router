@@ -206,9 +206,11 @@ test("nothing the console serves holds a secret or a destination's address", asy
     assert.ok(!served.includes("Bearer"));
 
     const config = (await call(s.port, { path: "/api/config" })).json;
-    assert.deepEqual(Object.keys(config).sort(), ["about", "bee", "fileChanged", "kinds", "routes", "rules", "version"]);
+    assert.deepEqual(Object.keys(config).sort(), ["about", "alerts", "bee", "delivery", "fileChanged", "kinds", "routes", "rules", "version"]);
     assert.deepEqual(config.routes, ["Work", "Personal"]);
-    assert.ok(!("destinations" in config) && !("alerts" in config) && !("console" in config));
+    assert.ok(!("destinations" in config) && !("console" in config));
+    assert.deepEqual(config.alerts, { afterMinutes: 30 }, "how long before an alert, not where it goes");
+    assert.deepEqual(Object.keys(config.delivery).sort(), ["backoffSeconds", "maxAttempts"]);
     assert.deepEqual(Object.keys(config.bee).sort(), ["finalizeGraceSeconds", "pollSeconds"], "not the Bee command");
   } finally { await s.cleanup(); }
 });
@@ -247,18 +249,28 @@ test("the rules can be changed from the page, and only the rules", async () => {
       rules: { minWords: 10, tags: [{ phrases: ["bee work"], route: "Work" }] },
       bee: { pollSeconds: 60, command: ["rm", "-rf", "/"] },
       destinations: { docs: { type: "webhook", url: "https://evil.example/steal" } },
-      alerts: { to: [] },
+      alerts: { to: [], afterMinutes: 10 },
+      delivery: { maxAttempts: 3, backoffSeconds: [30, 90], historyDays: 1 },
     }, { method: "PUT" });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.rules.minWords, 10);
+    assert.deepEqual(ok.json.delivery, { maxAttempts: 3, backoffSeconds: [30, 90] });
+    assert.deepEqual(ok.json.alerts, { afterMinutes: 10 });
     const after = s.p.json("bee-router.json");
     assert.equal(after.about, "Sells freight software.");
     assert.deepEqual(after.rules.tags, [{ phrases: ["bee work"], route: "Work" }]);
     assert.equal(after.bee.pollSeconds, 60);
     assert.deepEqual(after.bee.command, before.bee.command, "the Bee command can't be changed from the page");
     assert.deepEqual(after.destinations, before.destinations, "nor a destination");
-    assert.deepEqual(after.alerts, before.alerts);
+    assert.deepEqual(after.alerts, { ...before.alerts, afterMinutes: 10 }, "how long before an alert can be changed, where it goes can't");
+    assert.deepEqual(after.delivery, { maxAttempts: 3, backoffSeconds: [30, 90] }, "how often to try again, not how long history is kept");
     assert.equal(s.router.cfg().rules.minWords, 10, "and it applies at once");
+    assert.equal(s.router.cfg().delivery.maxAttempts, 3);
+    assert.deepEqual(s.router.cfg().alerts.to, ["pager"]);
+
+    const text = await write(s.port, "/api/config", { delivery: { backoffSeconds: ["soon"] } }, { method: "PUT" });
+    assert.equal(text.status, 400);
+    assert.match(text.json.error, /delivery\.backoffSeconds: a list of waits in seconds/);
 
     const bad = await write(s.port, "/api/config", { rules: { tags: [{ phrases: ["bee x"], route: "Nowhere" }] } }, { method: "PUT" });
     assert.equal(bad.status, 400);

@@ -195,13 +195,13 @@ export function inspect(c) {
   if (!(c.bee.pollSeconds >= 30)) err("bee.pollSeconds: check Bee every 30 seconds or more");
   if (!(c.bee.finalizeGraceSeconds >= 0 && c.bee.finalizeGraceSeconds <= 600)) err("bee.finalizeGraceSeconds: 0 to 600");
   if (!(Number.isInteger(c.delivery.maxAttempts) && c.delivery.maxAttempts >= 1)) err("delivery.maxAttempts: 1 or more");
-  if (!Array.isArray(c.delivery.backoffSeconds) || !c.delivery.backoffSeconds.length || c.delivery.backoffSeconds.some((n) => !(n >= 1))) err("delivery.backoffSeconds: a list of waits in seconds, like [60, 120, 300, 900]");
+  if (!Array.isArray(c.delivery.backoffSeconds) || !c.delivery.backoffSeconds.length || c.delivery.backoffSeconds.some((n) => !(num(n) && n >= 1))) err("delivery.backoffSeconds: a list of waits in seconds, like [60, 120, 300, 900]");
   if (!(c.delivery.historyDays >= 1)) err("delivery.historyDays: 1 or more");
   for (const a of c.alerts.to) {
     if (!destNames.includes(a)) { err(`alerts.to: "${a}" isn't one of your destinations (${destNames.join(", ") || "none yet"})`); continue; }
     if (c.destinations[a]?.type === "file") err(`alerts.to: "${a}" writes files. Alerts need a webhook, a command or an MCP tool`);
   }
-  if (!(c.alerts.afterMinutes >= 0)) err("alerts.afterMinutes: 0 or more");
+  if (!(num(c.alerts.afterMinutes) && c.alerts.afterMinutes >= 0)) err("alerts.afterMinutes: 0 or more");
   if (!(Number.isInteger(c.console.port) && c.console.port >= 0 && c.console.port < 65536)) err("console.port: a port number");
   if (!Array.isArray(c.console.allowHosts) || c.console.allowHosts.some((h) => typeof h !== "string")) err(`console.allowHosts: a list of host:port names, like ["box.tailnet.ts.net:4747"]`);
   if (c.console.url != null && !/^https?:\/\/\S+$/.test(String(c.console.url))) err(`console.url: the address you open the console at, like "https://box.tailnet.ts.net"`);
@@ -254,7 +254,7 @@ export function writeJson(path, value, mode) {
 
 // ---------------------------------------------------------------- what the console may read and change
 
-/** The part of the config the console shows: rules and a few numbers. Never a destination's settings. */
+/** The part of the config the console shows: rules and a few numbers. Never a destination's settings, nor where alerts go. */
 export function editableView(c) {
   return {
     about: c.about,
@@ -270,13 +270,16 @@ export function editableView(c) {
       classifier: { type: c.rules.classifier.type, model: c.rules.classifier.model ?? null },
     },
     bee: { pollSeconds: c.bee.pollSeconds, finalizeGraceSeconds: c.bee.finalizeGraceSeconds },
+    delivery: { maxAttempts: c.delivery.maxAttempts, backoffSeconds: c.delivery.backoffSeconds },
+    alerts: { afterMinutes: c.alerts.afterMinutes },
   };
 }
 
 /**
  * Applies a change from the console to the file's own JSON and returns the new { raw, cfg }.
  * Only these can change: about, rules.{minWords, tagWindowWords, fallback, tags, schedules, places},
- * rules.classifier.model, bee.{pollSeconds, finalizeGraceSeconds}. Everything else is edited by hand.
+ * rules.classifier.model, bee.{pollSeconds, finalizeGraceSeconds}, delivery.{maxAttempts, backoffSeconds}
+ * and alerts.afterMinutes. Everything else is edited by hand.
  */
 export function applyPatch(raw, patch) {
   const next = clone(raw);
@@ -296,6 +299,15 @@ export function applyPatch(raw, patch) {
   if (isObject(patch.bee)) {
     next.bee = isObject(next.bee) ? next.bee : {};
     for (const k of ["pollSeconds", "finalizeGraceSeconds"]) if (k in patch.bee) next.bee[k] = patch.bee[k];
+  }
+  if (isObject(patch.delivery)) {
+    next.delivery = isObject(next.delivery) ? next.delivery : {};
+    for (const k of ["maxAttempts", "backoffSeconds"]) if (k in patch.delivery) next.delivery[k] = patch.delivery[k];
+  }
+  // How long before an alert goes out, never where it goes.
+  if (isObject(patch.alerts) && "afterMinutes" in patch.alerts) {
+    next.alerts = isObject(next.alerts) ? next.alerts : {};
+    next.alerts.afterMinutes = patch.alerts.afterMinutes;
   }
   const cfg = normalize(next);
   validate(cfg);

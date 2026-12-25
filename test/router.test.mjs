@@ -1461,6 +1461,36 @@ test("a config file edited by hand is never saved over from the console: the rou
   } finally { await s.cleanup(); }
 });
 
+test("how often a refused delivery is tried again can be changed from the console, and applies from the next refusal", async () => {
+  const s = await setup({ change: (c) => { c.delivery = { maxAttempts: 4, backoffSeconds: [60, 600] }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.docs.respond(() => ({ body: { ok: false, error: "the folder is full" } }));
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5200 }));
+    await r.once();
+    assert.equal(r.state().attempts["docs/conversation-5200"], 1);
+    assert.equal(r.state().retryAfter["docs/conversation-5200"], s.clock.t + 60_000);
+    assert.deepEqual(r.config().delivery, { maxAttempts: 4, backoffSeconds: [60, 600] });
+
+    const saved = r.updateConfig({ base: r.config().version, delivery: { maxAttempts: 3, backoffSeconds: [30] } });
+    assert.deepEqual(saved.delivery, { maxAttempts: 3, backoffSeconds: [30] });
+    assert.deepEqual(s.p.json("bee-router.json").delivery, { maxAttempts: 3, backoffSeconds: [30] });
+    // The wait already under way is kept; the one after it is the new one (it would have been ten minutes).
+    s.clock.t += 61_000;
+    await r.once();
+    assert.equal(s.docs.requests.length, 2);
+    assert.equal(r.state().retryAfter["docs/conversation-5200"], s.clock.t + 30_000);
+    // And the third refusal is now the last (it would have been the fourth).
+    s.clock.t += 31_000;
+    await r.once();
+    assert.equal(s.docs.requests.length, 3);
+    assert.equal(r.state().items[key(5200)].to.docs.status, "failed");
+    assert.deepEqual(queued(s.p, "docs"), []);
+    assert.ok(existsSync(join(s.p.dir, "data", "failed", "docs", "conversation-5200.json")));
+  } finally { await s.cleanup(); }
+});
+
 test("trying a conversation out: where it would go and what would be sent, with secrets hidden", async () => {
   const s = await setup();
   try {
