@@ -868,12 +868,13 @@ document.addEventListener("change", (e) => {
 
 // ---- deliveries: one line for each destination an item went to
 const waitingMap = () => new Map((last?.waiting ?? []).map((w) => [`${w.destination}/${w.key}`, w]));
-const runBad = (d) => d.status === "delivered" && d.follow in RUN_BAD;
 /** An error without the destination's own name in front, which the line already starts with. */
 const errorText = (d) => { const e = String(d.error ?? ""); return e.startsWith(`${d.destination} `) ? e.slice(d.destination.length + 1) : e; };
 /** True for a destination the config no longer has: what waits for it goes nowhere until it is back. */
 const gone = (name) => Boolean(last) && !destInfo(name);
 const notSetUp = (d, w) => !gone(d.destination) && (w ? w.ready === false : destInfo(d.destination)?.ready === false);
+/** An agent's run that didn't finish. The router stops counting it as a problem once its destination has left the config, and so does the page. */
+const runBad = (d) => d.status === "delivered" && d.follow in RUN_BAD && !gone(d.destination);
 
 /** How one delivery stands: [tone, icon, words]. */
 function deliveryState(d, w) {
@@ -888,9 +889,11 @@ function deliveryState(d, w) {
     return ["quiet", "clock", "Sending…"];
   }
   if (runBad(d)) return ["bad", "alert", cap(d.result) || RUN_BAD[d.follow]];
-  // Dismissed from here: what happened stays on the line, but it is no longer a problem.
+  // Dismissed from here, or its destination has left the config: what happened stays on the line, but it is no longer a problem.
   if (d.follow === "dismissed") return ["quiet", "result", `${cap(d.result) || "Agent didn’t finish"} · dismissed`];
-  if (d.follow === "pending" || d.follow === "running") return ["quiet", "result", "Working on it…"];
+  if (d.follow in RUN_BAD) return ["quiet", "result", `${cap(d.result) || RUN_BAD[d.follow]} · no longer in the config file`];
+  // The router can't ask a destination it no longer has how a run went, so "working on it" would never end.
+  if ((d.follow === "pending" || d.follow === "running") && !gone(d.destination)) return ["quiet", "result", "Working on it…"];
   if (d.result) return [/^nothing to keep\.?$/i.test(d.result.trim()) ? "quiet" : "", "result", d.result];
   return ["quiet", "check", "Delivered"];
 }

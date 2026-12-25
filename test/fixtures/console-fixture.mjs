@@ -75,9 +75,9 @@ function lastWeekdayAt(hour, minute, minutes) {
 
 // ---------------------------------------------------------------- the story
 
-const HOME = { address: "14 Example Lane, Springfield", latitude: 41.9, longitude: -87.7 };
-const OFFICE = { address: "Tailspin Freight, 200 Sample Avenue, Springfield", latitude: 41.88, longitude: -87.63 };
-const GYM = { address: "Summit Climbing, 31 Sample Road, Springfield", latitude: 41.91, longitude: -87.66 };
+const HOME = { address: "14 Example Lane, Springfield", latitude: 42.12, longitude: -72.55 };
+const OFFICE = { address: "Tailspin Freight, 200 Sample Avenue, Springfield", latitude: 42.08, longitude: -72.62 };
+const GYM = { address: "Summit Climbing, 31 Sample Road, Springfield", latitude: 42.14, longitude: -72.57 };
 
 // Jo wears the Bee. "?" is a voice Bee didn't recognise.
 //   at       when it started, counted from now
@@ -560,7 +560,7 @@ const WORLD = {
     { cluster_id: 1, representative_address: HOME.address, latitude: HOME.latitude, longitude: HOME.longitude, visit_count: 212, last_visit_at: T - 3 * HOUR },
     { cluster_id: 2, representative_address: OFFICE.address, latitude: OFFICE.latitude, longitude: OFFICE.longitude, visit_count: 148, last_visit_at: T - 26 * HOUR },
     { cluster_id: 3, representative_address: VENUE.address, latitude: VENUE.latitude, longitude: VENUE.longitude, visit_count: 3, last_visit_at: T - 75 * MIN },
-    { cluster_id: 4, representative_address: "", latitude: 41.93, longitude: -87.71, visit_count: 1, last_visit_at: T - 9 * DAY },
+    { cluster_id: 4, representative_address: "", latitude: 42.16, longitude: -72.52, visit_count: 1, last_visit_at: T - 9 * DAY },
   ],
 };
 
