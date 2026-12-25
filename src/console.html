@@ -704,15 +704,18 @@ addEventListener("hashchange", navigate);
 addEventListener("scroll", () => $("#top").classList.toggle("scrolled", scrollY > 4), { passive: true });
 
 // ---- live status
+let zoneChanged = false;
 async function refresh() {
   try {
     const next = await api("GET", "/api/status");
     for (const x of next.activity ?? []) x.deliveries ??= [];
+    zoneChanged = next.timeZone !== last?.timeZone;
     last = next; offline = false; refusal = ""; lastOkAt = Date.now();
     const t = Date.parse(next.now);
     if (Number.isFinite(t)) skew = t - Date.now();
   } catch (err) { offline = true; refusal = refusalOf(err); }
   renderLive();
+  if (zoneChanged && config) { zoneChanged = false; renderLists(); }   // which schedule is on depends on it
 }
 
 function renderLive() {
@@ -792,11 +795,14 @@ function renderNotices() {
 }
 
 // ---- what happens to new conversations, and the override
+/** The zone a schedule's days and hours are read in: its own, else the router's. This device may be in another. */
+const zoneOf = (s) => s.timeZone || last?.timeZone || undefined;
+const HERE = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ""; } })();
 /** Whether a schedule applies right now, as far as the clock can tell (a venue can't be checked from here). */
 function scheduleState(s) {
   const now = new Date(clock());
   let p;
-  try { p = localParts(now, s.timeZone || undefined); } catch { p = localParts(now, undefined); }
+  try { p = localParts(now, zoneOf(s)); } catch { p = localParts(now, undefined); }
   const end = s.to ?? s.from;
   if (end && p.day > end) return { cls: "past", label: "Past" };
   if (s.from && p.day < s.from) {
@@ -1285,7 +1291,7 @@ function renderLists() {
       s.from || s.to ? (s.from ? fmtRange(s.from, s.to ?? s.from) : `until ${fmtRange(s.to, s.to)}`) : "",
       s.days?.length ? fmtDays(s.days) : "",
       s.hours ? s.hours.split("-").map((x) => fmtHM(x.trim())).join("–") : "all day",
-      s.timeZone ? s.timeZone.replace(/_/g, " ") : "",
+      s.timeZone ? s.timeZone.replace(/_/g, " ") : last?.timeZone && last.timeZone !== HERE ? last.timeZone.replace(/_/g, " ") : "",
       s.near ? `within ${s.near.radiusMeters} m of the venue` : "",
       who ? (s.filterNoise !== false ? "background noise skipped" : "keeps everything") : "",
     ].filter(Boolean);

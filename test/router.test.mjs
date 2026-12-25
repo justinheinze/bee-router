@@ -203,7 +203,14 @@ test("a finished conversation goes to every destination of its route, once", asy
       { name: "Personal", on: ["conversation"], to: ["agent", "archive"], ready: true, missing: [] },
     ]);
     assert.deepEqual(snap.kinds, { prospect: "Prospect / Lead", memo: "Quick voice memo" });
+    assert.equal(snap.timeZone, "America/Chicago");   // the one schedules run in, for a console opened somewhere else
   } finally { await s.cleanup(); }
+
+  // With none in the config, it is this machine's.
+  const b = await setup({ change: (c) => { delete c.timeZone; return c; } });
+  try {
+    assert.equal(b.make().snapshot().timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  } finally { await b.cleanup(); }
 });
 
 test("a spoken tag sends it to the work document with its kind; a schedule files it in a subfolder", async () => {

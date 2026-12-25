@@ -17,7 +17,7 @@ import { createClassifier } from "./classify.mjs";
 import { decide, decideSimple, destinationsOf, routesFor, scheduleFor, placeFor } from "./rules.mjs";
 import {
   ms, iso, utterances, wordCount, speakerOf, about, isFinished, needsFinalizeWait,
-  TYPES, SIMPLE_TYPES, keyOf, parseKey, createdMs, simpleReady,
+  TYPES, SIMPLE_TYPES, keyOf, parseKey, createdMs, simpleReady, systemTimeZone,
 } from "./items.mjs";
 import { conversationEnvelope, simpleEnvelope, alertEnvelope } from "./envelope.mjs";
 import { adapterFor, readiness, requireSettings } from "./destinations/index.mjs";
@@ -1312,6 +1312,8 @@ export function createRouter(loaded, {
       status: { ...status, destinations: dests },
       version: VERSION,
       since: state.since,
+      // The zone a schedule without one of its own runs in. A phone can be in another.
+      timeZone: cfg.timeZone ?? systemTimeZone(),
       routes: Object.keys(cfg.routes).map((name) => {
         const to = [...new Set(cfg.routes[name].to.map((t) => (typeof t === "string" ? t : t.destination)))];
         return { name, on: cfg.routes[name].on, to, ready: to.every((n) => readyNames.has(n)), missing: to.filter((n) => !readyNames.has(n)) };
