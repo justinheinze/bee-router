@@ -785,6 +785,96 @@ test("an item that several routes ask for reaches a shared destination once", as
   } finally { await s.cleanup(); }
 });
 
+test("the console can read any item the router took in: Bee's version now, or the router's own copy when Bee won't hand it over", async () => {
+  const s = await setup({
+    change: (c) => { c.routes.Personal.on = ["conversation", "todo", "journal", "daily", "fact"]; return c; },
+    world: { todos: [{ id: 1, text: "An old todo", completed: false, created_at: T0 - 86_400_000 }] },
+  });
+  try {
+    const r = s.make();
+    await r.once();
+    s.clock.t += 10 * MIN;
+    const made = s.clock.t - MIN;
+    const long = "Send Dana the contract, the price list and the onboarding plan, and ask who signs on their side before Friday";
+    s.p.setWorld((w) => {
+      w.todos.unshift({ id: 2, text: long, completed: false, alarm_at: made + 3_600_000, created_at: made });
+      w.journals.unshift({
+        id: 9, state: "PROCESSED", text: "note to self about the garden", created_at: made,
+        ai_response: { cleaned_up_text: "Note to self about the garden.", message: "Noted.", follow_up: "Which bed first?", todos: ["Buy seeds"] },
+      });
+      w.daily_summaries.unshift({
+        id: 12, date_time: made, created_at: made, short_summary: "A quiet day.", summary: "A quiet day.\n\n- One call with Dana",
+        conversations_count: 3, locations: [{ address: "12 Example Lane, Springfield" }],
+      });
+      w.facts.unshift({ id: 4, text: "Prefers window seats", tags: ["travel"], confirmed: true, created_at: made });
+    });
+    await r.once();
+    assert.deepEqual(Object.keys(r.state().items).sort(), ["daily-12", "fact-4", "journal-9", "todo-2"]);
+
+    // A todo: the whole text, where the list keeps its first 90 characters, and how it stands in Bee now.
+    assert.equal(r.state().items["todo-2"].title, long.slice(0, 90).trim());
+    const todo = await r.getItem("todo-2");
+    assert.deepEqual(todo, {
+      key: "todo-2", type: "todo", id: "2", text: long, createdAt: new Date(made).toISOString(),
+      fields: { completed: false, alarm_at: new Date(made + 3_600_000).toISOString() }, source: "bee", gone: false,
+    });
+    // It is asked of Bee again after five minutes, not each time the page looks.
+    s.p.setWorld((w) => { w.todos[0].completed = true; });
+    assert.equal((await r.getItem("todo-2")).fields.completed, false);
+    s.clock.t += 6 * MIN;
+    assert.equal((await r.getItem("todo-2")).fields.completed, true);
+
+    // Bee answers a todo and a daily summary under a name, a voice note and a fact bare: both are read.
+    const note = await r.getItem("journal-9");
+    assert.equal(note.text, "Note to self about the garden.");
+    assert.deepEqual(note.fields, { raw_text: "note to self about the garden", reply: "Noted.", follow_up: "Which bed first?", todos: ["Buy seeds"] });
+    const day = await r.getItem("daily-12");
+    assert.equal(day.text, "A quiet day.\n\n- One call with Dana");
+    assert.equal(day.fields.conversations_count, 3, "counted from the list Bee gives with one summary");
+    assert.deepEqual(day.fields.places, ["12 Example Lane, Springfield"]);
+    const fact = await r.getItem("fact-4");
+    assert.deepEqual([fact.text, fact.fields.tags, fact.fields.confirmed, fact.source], ["Prefers window seats", ["travel"], true, "bee"]);
+
+    // Only what the router took in, and only by a key that is one.
+    await assert.rejects(r.getItem("todo-1"), /^Error: Todo 1 not found$/, "it was there before the router started");
+    await assert.rejects(r.getItem("todo-77"), /Todo 77 not found/);
+    for (const bad of ["todo-../../state", "photo-1", "todo-", "", "todo"]) await assert.rejects(r.getItem(bad), /Not an item|Not a conversation/, bad);
+
+    // A conversation by its key is the conversation.
+    s.record(conv({ id: 5310, short_summary: "Dinner plans" }));
+    await r.once();
+    assert.deepEqual(await r.getItem("conversation-5310"), await r.getConversation("5310"));
+    assert.equal((await r.getItem("conversation-5310")).utterances.length, 2);
+
+    // Bee has deleted it and nothing of it waits here: the line the router kept, and it says so.
+    s.p.setWorld((w) => { w.facts = []; });
+    s.clock.t += 6 * MIN;
+    assert.deepEqual(await r.getItem("fact-4"), {
+      key: "fact-4", type: "fact", id: "4", text: "Prefers window seats", createdAt: new Date(made).toISOString(), fields: {}, source: "state", gone: true,
+    });
+
+    // Bee isn't answering: that is the error. "Bee doesn't have it" is only said when Bee said so.
+    s.p.setWorld((w) => { w.fail = "down"; });
+    await assert.rejects(r.getItem("journal-9"), /^Error: .*request failed \(503\)$/);
+    await assert.rejects(r.getItem("conversation-5310"), /request failed \(503\)/);
+    s.p.setWorld((w) => { w.fail = null; });
+
+    // One still waiting for a destination is read from the router's own copy when Bee won't hand it over.
+    s.agent.respond(() => ({ status: 503, body: "down" }));
+    s.clock.t += MIN;
+    s.p.setWorld((w) => { w.todos.unshift({ id: 3, text: "Renew the parking permit", completed: false, created_at: s.clock.t - 1000 }); });
+    await r.once();
+    assert.deepEqual(queued(s.p, "agent"), ["todo-3.json"]);
+    s.p.setWorld((w) => { w.fail = "down"; });
+    const mine = await r.getItem("todo-3");
+    assert.deepEqual([mine.text, mine.source, mine.gone], ["Renew the parking permit", "queue", false]);
+    s.p.setWorld((w) => { w.fail = null; w.todos = w.todos.filter((x) => x.id !== 3); });
+    s.clock.t += 6 * MIN;
+    const deleted = await r.getItem("todo-3");
+    assert.deepEqual([deleted.text, deleted.source, deleted.gone], ["Renew the parking permit", "queue", true]);
+  } finally { await s.cleanup(); }
+});
+
 test("problems that last are sent to the alert destination once, and closed there when fixed", async () => {
   const s = await setup({
     change: (c) => {

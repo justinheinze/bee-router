@@ -92,6 +92,9 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
         if (path === "/api/bee/locations") return send(200, { clusters: await router.getBeeLocations() });
         const conv = path.match(/^\/api\/conversation\/(\d{1,20})$/);
         if (conv) return send(200, await router.getConversation(conv[1]));
+        // Any item the router took in, by its key: "conversation-123", "todo-10", "journal-4".
+        const item = path.match(/^\/api\/item\/([a-z]{1,20}-[A-Za-z0-9_-]{1,64})$/);
+        if (item) return send(200, await router.getItem(item[1]));
         return send(404, { error: "Not found" });
       }
 

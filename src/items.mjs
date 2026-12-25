@@ -74,8 +74,12 @@ const first = (...vals) => vals.find((v) => v != null && v !== "");
 const oneLine = (s, n = 90) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n).trim();
 
 /**
- * How to list each type with the Bee CLI, which stream events announce it, and how to read one.
- * read() returns { title, text, createdAt, fields }: fields are the type's own keys in the payload.
+ * How to list each type with the Bee CLI, how to get one, which stream events announce it, and how
+ * to read one. read() returns { title, text, createdAt, fields }: fields are the type's own keys
+ * in the payload.
+ *
+ * `bee <type> get <id>` answers with the item under a name of its own (a daily summary) or with
+ * the item itself (a fact), so `one` lists the names to look under before taking the answer whole.
  */
 export const TYPES = {
   conversation: {
@@ -84,7 +88,7 @@ export const TYPES = {
   },
   todo: {
     label: "todo", plural: "todos",
-    list: ["todos", "list"], key: "todos",
+    list: ["todos", "list"], key: "todos", get: ["todos", "get"], one: ["todo"],
     stream: ["todo-created", "todo-updated"],
     read: (x) => ({
       title: oneLine(x.text) || `Todo ${x.id}`,
@@ -95,7 +99,7 @@ export const TYPES = {
   },
   journal: {
     label: "voice note", plural: "voice notes",
-    list: ["journals", "list"], key: "journals",
+    list: ["journals", "list"], key: "journals", get: ["journals", "get"], one: ["journal"],
     stream: ["journal-created", "journal-updated"],
     read: (x) => {
       const ai = first(x.ai_response, x.aiResponse) ?? {};
@@ -124,7 +128,7 @@ export const TYPES = {
   },
   daily: {
     label: "daily summary", plural: "daily summaries",
-    list: ["daily", "list"], key: "daily_summaries",
+    list: ["daily", "list"], key: "daily_summaries", get: ["daily", "get"], one: ["daily_summary", "daily"],
     stream: [],
     read: (x, timeZone) => {
       const t = ms(first(x.date_time, x.created_at));
@@ -138,7 +142,7 @@ export const TYPES = {
         fields: {
           day,
           short_summary: String(x.short_summary ?? ""),
-          conversations_count: x.conversations_count ?? null,
+          conversations_count: x.conversations_count ?? (Array.isArray(x.conversations) ? x.conversations.length : null),
           places: (x.locations ?? []).map((l) => l.address).filter(Boolean),
           email_summary: x.email_summary ?? null,
           calendar_summary: x.calendar_summary ?? null,
@@ -149,7 +153,7 @@ export const TYPES = {
   },
   fact: {
     label: "fact", plural: "facts",
-    list: ["facts", "list"], key: "facts",
+    list: ["facts", "list"], key: "facts", get: ["facts", "get"], one: ["fact"],
     stream: [],
     read: (x) => ({
       title: oneLine(x.text) || `Fact ${x.id}`,
@@ -182,4 +186,17 @@ export function createdMs(type, x) {
 export function simpleReady(type, x, firstSeenMs, nowMs = Date.now()) {
   const ready = TYPES[type]?.ready;
   return ready ? ready(x, firstSeenMs, nowMs) : true;
+}
+
+/**
+ * The item in what `bee <type> get <id>` answered, or null when it isn't there: under one of the
+ * type's own names, or the answer itself, or the one thing in the answer that has an id.
+ */
+export function oneOf(type, answer) {
+  const isItem = (x) => x != null && typeof x === "object" && !Array.isArray(x);
+  if (!isItem(answer)) return null;
+  for (const name of TYPES[type]?.one ?? []) if (isItem(answer[name])) return answer[name];
+  if (answer.id != null) return answer;
+  const inside = Object.values(answer).filter((x) => isItem(x) && x.id != null);
+  return inside.length === 1 ? inside[0] : null;
 }

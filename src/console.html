@@ -1012,23 +1012,66 @@ function sendHtml(x, wmap) {
   return `<div class="sendto"><span>${x.status === "skipped" ? "Keep it: send to" : retry ? "Try again, or send to" : "Send to"}</span>${retry}${routes().map(btn).join("")}${dismiss}${as}</div>`;
 }
 
-function drawerHtml(x, wmap) {
-  const key = esc(x.key), conv = x.type === "conversation", p = conv ? previews.get(x.id) : null;
-  let body = "";
-  if (conv && !p) body = `<p class="facts">Getting the conversation from Bee…</p>`;
-  else if (conv && p.error) {
-    body = `<p class="msg err">Couldn’t get it from Bee. ${esc(p.error)}</p>
-      <button type="button" class="link toggle" data-act="again" data-key="${key}" data-fk="again:${key}">Try again</button>`;
-  } else if (conv) {
+/** Something a person wrote or said, as paragraphs. */
+const textHtml = (text) => String(text ?? "").split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => `<p>${esc(l)}</p>`).join("");
+/** True when the whole text says more than the row's title does: the title is its first 90 characters, on one line. */
+const saysMore = (text, x) => { const t = String(text ?? "").replace(/\s+/g, " ").trim(); return Boolean(t) && t !== String(x.title ?? "").trim(); };
+
+/** What Bee has for an item, once it has been fetched: p is the answer of /api/item. */
+function previewHtml(x, p) {
+  const key = esc(x.key), f = p.fields ?? {};
+  if (x.type === "conversation") {
     const utts = p.utterances ?? [], open = transcriptOpen.has(x.key), named = utts.some((u) => u.speaker && u.speaker !== "?");
-    body = `<div class="summary">${summaryHtml(p.summary || p.shortSummary)}</div>
+    return `<div class="summary">${summaryHtml(p.summary || p.shortSummary)}</div>
       ${utts.length ? `<button type="button" class="link toggle" data-act="transcript" data-key="${key}" data-fk="tr:${key}" aria-expanded="${open}">${open ? "Hide the transcript" : `Show the transcript (${plural(utts.length, "line")})`}</button>` : ""}
       ${open ? `<div class="transcript" data-scroll="tr:${key}" tabindex="0">${utts.map((u) => `<p>${named ? (u.speaker === "?" ? `<span class="unk">Unknown:</span> ` : `<b>${esc(u.speaker)}:</b> `) : ""}${esc(u.text)}</p>`).join("")}</div>` : ""}`;
   }
-  const facts = (conv
-    ? [p?.where || x.where || "", x.words != null ? plural(x.words, "word") : "", `#${x.id}`, p?.source === "queue" ? "Bee isn’t answering, so this is the router’s own copy" : ""]
-    : [`${typeLabel(x.type)} ${x.id}`, x.at ? `taken in ${stamp(x.at)}` : ""]).filter(Boolean).map(esc).join(" · ");
-  return `<div class="drawer"><p class="facts">${facts}</p>${body}${wentHtml(x, wmap)}${sendHtml(x, wmap)}</div>`;
+  // Bee no longer has it and the router kept no copy: the title is all there is, and the line above says so.
+  if (p.source === "state") return "";
+  const str = (v) => (typeof v === "string" ? v.trim() : "");
+  if (x.type === "daily") {
+    const part = (title, v) => (str(v) ? `<h3>${title}</h3>${summaryHtml(v)}` : "");
+    return `<div class="summary">${summaryHtml(p.text)}${part("Email", f.email_summary)}${part("Calendar", f.calendar_summary)}</div>`;
+  }
+  if (x.type === "journal") {
+    const reply = [str(f.reply), str(f.follow_up)].filter(Boolean), todos = (Array.isArray(f.todos) ? f.todos : []).map(str).filter(Boolean);
+    const said = saysMore(p.text, x) ? textHtml(p.text) : "";
+    const parts = `${said}${reply.length ? `<h3>Bee replied</h3>${reply.map(textHtml).join("")}` : ""}${todos.length ? `<h3>${todos.length === 1 ? "Todo" : "Todos"} Bee took from it</h3><ul>${todos.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}`;
+    // Bee tidies what it heard. The words as it heard them are a tap away when they differ.
+    const heard = str(f.raw_text), open = transcriptOpen.has(x.key);
+    const differs = Boolean(heard) && heard.replace(/\s+/g, " ") !== String(p.text ?? "").replace(/\s+/g, " ").trim();
+    return `${parts ? `<div class="summary">${parts}</div>` : ""}
+      ${differs ? `<button type="button" class="link toggle" data-act="transcript" data-key="${key}" data-fk="tr:${key}" aria-expanded="${open}">${open ? "Hide what Bee heard" : "Show what Bee heard"}</button>` : ""}
+      ${differs && open ? `<div class="transcript" data-scroll="tr:${key}" tabindex="0">${textHtml(heard)}</div>` : ""}`;
+  }
+  return saysMore(p.text, x) ? `<div class="summary">${textHtml(p.text)}</div>` : "";   // a todo or a fact: the whole of it, when the title was cut
+}
+
+/** The small print at the top of an opened row. p: what Bee has for it, when that has arrived. */
+function factsOf(x, p) {
+  const got = p && !p.error ? p : null;
+  const from = got?.source === "queue" ? `${got.gone ? "Bee doesn’t have it any more" : "Bee isn’t answering"}, so this is the router’s own copy` : "";
+  if (x.type === "conversation") return [got?.where || x.where || "", x.words != null ? plural(x.words, "word") : "", `#${x.id}`, from];
+  const f = (got && got.source !== "state" && got.fields) || {};
+  // Each place by the first part of its address, so that the commas between them read as a list.
+  const places = (Array.isArray(f.places) ? f.places : []).map((a) => String(a ?? "").split(",")[0].trim()).filter(Boolean);
+  const more = x.type === "todo" ? [f.completed == null ? "" : f.completed ? "done in Bee" : "open in Bee", f.alarm_at ? `reminder ${stamp(f.alarm_at)}` : ""]
+    : x.type === "daily" ? [f.conversations_count != null ? plural(f.conversations_count, "conversation") : "",
+      places.length ? `at ${andList(places.length > 3 ? [...places.slice(0, 3), plural(places.length - 3, "more place")] : places)}` : ""]
+    : x.type === "fact" ? [f.confirmed == null ? "" : f.confirmed ? "confirmed in Bee" : "not confirmed in Bee", f.tags?.length ? `tagged ${andList(f.tags.map(String))}` : ""]
+    : [];
+  return [`${typeLabel(x.type)} ${x.id}`, x.at ? `taken in ${stamp(x.at)}` : "", ...more, got?.source === "state" ? "Bee doesn’t have it any more" : from];
+}
+
+function drawerHtml(x, wmap) {
+  const key = esc(x.key), known = Boolean(own(TYPES, x.type)), p = known ? previews.get(x.key) : null;
+  let body = "";
+  if (known && !p) body = `<p class="facts">Getting the ${esc(typeLabel(x.type).toLowerCase())} from Bee…</p>`;
+  else if (p?.error) {
+    body = `<p class="msg err">Couldn’t get it from Bee. ${esc(p.error)}</p>
+      <button type="button" class="link toggle" data-act="again" data-key="${key}" data-fk="again:${key}">Try again</button>`;
+  } else if (p) body = previewHtml(x, p);
+  return `<div class="drawer"><p class="facts">${factsOf(x, p).filter(Boolean).map(esc).join(" · ")}</p>${body}${wentHtml(x, wmap)}${sendHtml(x, wmap)}</div>`;
 }
 
 function renderFeed() {
@@ -1092,13 +1135,16 @@ function renderFeed() {
 }
 
 const itemByKey = (key) => (last?.activity ?? []).find((x) => x.key === key);
-/** Bee's summary and transcript of a conversation. A copy older than five minutes is fetched again. */
-async function loadPreview(id, force = false) {
-  const have = previews.get(id);
+/**
+ * What Bee has for an item now: a conversation's summary and transcript, or the whole of a todo,
+ * voice note, daily summary or fact. A copy older than five minutes is fetched again.
+ */
+async function loadPreview(key, force = false) {
+  const have = previews.get(key);
   if (!force && have && !have.error && Date.now() - have.at < 5 * 60_000) return;
-  if (force) { previews.delete(id); renderFeed(); }
-  try { previews.set(id, { ...(await api("GET", `/api/conversation/${encodeURIComponent(id)}`)), at: Date.now() }); }
-  catch (err) { previews.set(id, { error: err.message, at: Date.now() }); }
+  if (force) { previews.delete(key); renderFeed(); }
+  try { previews.set(key, { ...(await api("GET", `/api/item/${encodeURIComponent(key)}`)), at: Date.now() }); }
+  catch (err) { previews.set(key, { error: err.message, at: Date.now() }); }
   if (last) renderFeed();
 }
 function toggleRow(key) {
@@ -1106,7 +1152,7 @@ function toggleRow(key) {
   expanded.add(key);
   renderFeed();
   const x = itemByKey(key);
-  if (x?.type === "conversation") loadPreview(x.id);
+  if (x && own(TYPES, x.type)) loadPreview(key);
 }
 
 // ---- digest
@@ -1220,7 +1266,7 @@ document.addEventListener("click", async (e) => {
     if (transcriptOpen.has(key)) transcriptOpen.delete(key); else transcriptOpen.add(key);
     return renderFeed();
   }
-  if (act === "again") { const x = itemByKey(el.dataset.key); return x ? loadPreview(x.id, true) : null; }
+  if (act === "again") return itemByKey(el.dataset.key) ? loadPreview(el.dataset.key, true) : null;
   if (act === "filter") { filter = el.dataset.filter; return last ? renderFeed() : null; }
   if (act === "clear-filters") { filter = "all"; query = ""; $("#searchBox").value = ""; return renderFeed(); }
   if (act === "retry") {

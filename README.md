@@ -538,9 +538,13 @@ it. [recipes/alerts.md](recipes/alerts.md) has ntfy, Slack and a task list.
 ## The console
 
 `http://localhost:4747` while the router runs. What happened to each item and why, what is
-waiting or failed, a transcript preview, send again or move to another route, a pause, and the
-rules: tags, schedules, places and the numbers. Destinations and secrets are not shown and can't
-be changed there.
+waiting or failed, send again or move to another route, a pause, and the rules: tags, schedules,
+places and the numbers. Destinations and secrets are not shown and can't be changed there.
+
+Opening an item shows what it holds: a conversation's summary and transcript, a todo, a voice
+note with what Bee heard and what it answered, a daily summary, a fact. The console asks Bee for
+it when you open it, and writes none of it to disk. When Bee isn't answering, an item the
+router still holds (waiting to be delivered, or set aside) is shown from its own copy.
 
 The console has no sign-in, so it listens on this machine only. To open it from your phone, put
 it on a private network rather than the internet: with Tailscale, `tailscale serve --bg 4747`,

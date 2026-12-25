@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ms, iso, norm, utterances, wordCount, speakerOf, isFinished, needsFinalizeWait, about,
-  TYPES, TYPE_NAMES, SIMPLE_TYPES, keyOf, parseKey, createdMs, simpleReady,
+  TYPES, TYPE_NAMES, SIMPLE_TYPES, keyOf, parseKey, createdMs, simpleReady, oneOf,
 } from "../src/items.mjs";
 import { conv, T0 } from "../test-support/helpers.mjs";
 
@@ -94,7 +94,27 @@ test("the types Bee has", () => {
   assert.deepEqual(SIMPLE_TYPES, ["todo", "journal", "daily", "fact"]);
   for (const t of SIMPLE_TYPES) {
     assert.ok(Array.isArray(TYPES[t].list) && TYPES[t].key && TYPES[t].read, t);
+    assert.deepEqual(TYPES[t].get, [TYPES[t].list[0], "get"], t);
   }
+});
+
+test("one item, as `bee <type> get <id>` answers: under a name, or bare", () => {
+  const fact = { id: 4, text: "Prefers window seats", tags: ["travel"], confirmed: true, created_at: T0 };
+  const day = { id: 12, date_time: T0, short_summary: "A quiet day.", conversations: [{ id: 1 }, { id: 2 }] };
+  // The two the Bee CLI has been seen to answer.
+  assert.equal(oneOf("fact", { ...fact, timezone: "America/Chicago" }).text, "Prefers window seats");
+  assert.equal(oneOf("daily", { daily_summary: day, timezone: "America/Chicago" }), day);
+  assert.equal(TYPES.daily.read(day, "America/Chicago").fields.conversations_count, 2, "counted, when Bee lists them instead");
+  // Either way works for every type.
+  for (const t of SIMPLE_TYPES) {
+    assert.equal(oneOf(t, { [TYPES[t].one[0]]: fact }), fact, t);
+    assert.equal(oneOf(t, fact), fact, t);
+  }
+  // Its own name comes first, so something else in the answer that has an id is never taken for it.
+  assert.equal(oneOf("todo", { todo: fact, account: { id: 1 } }), fact);
+  assert.equal(oneOf("todo", { data: fact, timezone: "America/Chicago" }), fact, "under a name nobody expected");
+  assert.equal(oneOf("todo", { a: { id: 1 }, b: { id: 2 } }), null, "which of them it is can't be known");
+  for (const no of [null, undefined, "x", 5, [], [fact], {}, { timezone: "America/Chicago" }, { todo: null }]) assert.equal(oneOf("todo", no), null, JSON.stringify(no));
 });
 
 test("a todo, as Bee lists it or as its stream announces it", () => {

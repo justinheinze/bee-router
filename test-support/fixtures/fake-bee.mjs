@@ -31,15 +31,19 @@ const page = (items, key) => {
   return { [key]: slice, next_cursor: start + limit < items.length ? String(start + limit) : null, timezone: w.timezone ?? "America/Chicago" };
 };
 const summaryOf = ({ transcriptions, suggested_links, ...rest }) => ({ ...rest, utterances_count: (transcriptions ?? []).reduce((n, t) => n + (t.utterances?.length ?? 0), 0) });
+const timezone = w.timezone ?? "America/Chicago";
+const byId = (items, id) => (items ?? []).find((x) => String(x.id) === String(id));
+// The Bee CLI says what is missing in one line, prints how the command is used, and exits 1.
+const missing = (what, group) => { process.stderr.write(`${what} not found\nbee ${group} list [--limit N] [--cursor <cursor>] [--json]\nbee ${group} get <id> [--json]\n`); process.exit(1); };
 
 const [group, verb, arg] = argv;
 if (group === "conversations" && verb === "list") {
   const all = [...(w.conversations ?? [])].sort((a, b) => b.start_time - a.start_time);
   out(page(all.map(summaryOf), "conversations"));
 } else if (group === "conversations" && verb === "get") {
-  const c = (w.conversations ?? []).find((x) => String(x.id) === String(arg));
-  if (!c) { process.stderr.write(`Error: conversation ${arg} not found (404)\n`); process.exit(1); }
-  out({ conversation: c, timezone: w.timezone ?? "America/Chicago" });
+  const c = byId(w.conversations, arg);
+  if (!c) missing("Conversation", group);
+  out({ conversation: c, timezone });
 } else if (group === "todos" && verb === "list") {
   out(page(w.todos ?? [], "todos"));
 } else if (group === "journals" && verb === "list") {
@@ -48,6 +52,26 @@ if (group === "conversations" && verb === "list") {
   out(page(w.daily_summaries ?? [], "daily_summaries"));
 } else if (group === "facts" && verb === "list") {
   out(page(w.facts ?? [], "facts"));
+} else if (group === "todos" && verb === "get") {
+  // One item: Bee answers a daily summary under a name of its own and a fact bare. Here a todo is
+  // answered the first way and a voice note the second, so the router is tried on both.
+  const x = byId(w.todos, arg);
+  if (!x) missing("Todo", group);
+  out({ todo: x, timezone });
+} else if (group === "journals" && verb === "get") {
+  const x = byId(w.journals, arg);
+  if (!x) missing("Journal", group);
+  out({ ...x, timezone });
+} else if (group === "daily" && verb === "get") {
+  const x = byId(w.daily_summaries, arg);
+  if (!x) missing("Daily summary", group);
+  // Got one at a time, a summary lists its conversations instead of counting them.
+  const { conversations_count: count, ...rest } = x;
+  out({ daily_summary: { ...rest, conversations: Array.from({ length: count ?? 0 }, (_, i) => ({ id: i + 1 })) }, timezone });
+} else if (group === "facts" && verb === "get") {
+  const x = byId(w.facts, arg);
+  if (!x) missing("Fact", group);
+  out({ ...x, timezone });
 } else if (group === "locations" && verb === "clusters") {
   out({ clusters: w.clusters ?? [] });
 } else if (group === "me") {

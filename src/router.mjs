@@ -17,7 +17,7 @@ import { createClassifier } from "./classify.mjs";
 import { decide, decideSimple, destinationsOf, routesFor, scheduleFor, placeFor } from "./rules.mjs";
 import {
   ms, iso, utterances, wordCount, speakerOf, about, isFinished, needsFinalizeWait,
-  TYPES, SIMPLE_TYPES, keyOf, parseKey, createdMs, simpleReady, systemTimeZone,
+  TYPES, SIMPLE_TYPES, keyOf, parseKey, createdMs, simpleReady, oneOf, systemTimeZone,
 } from "./items.mjs";
 import { conversationEnvelope, simpleEnvelope, alertEnvelope } from "./envelope.mjs";
 import { adapterFor, readiness, requireSettings } from "./destinations/index.mjs";
@@ -700,34 +700,63 @@ export function createRouter(loaded, {
     drain();
   }
 
+  // ---- one item, for the console to show. Asked of Bee each time and kept for five minutes;
+  // nothing of it is written down here.
+
   const previews = new Map();
-  /** A conversation's summary and transcript for the console: from Bee, or from the queue when Bee can't be reached. */
+  const keptPreview = (key) => { const hit = previews.get(key); return hit && now() - hit.at < 5 * 60_000 ? hit.data : null; };
+  const keepPreview = (key, data) => {
+    previews.set(key, { at: now(), data });
+    if (previews.size > 30) previews.delete(previews.keys().next().value);
+    return data;
+  };
+  /** The router's own copy of an item: the one waiting in a queue, or the one set aside. */
+  function ownCopy(key) {
+    for (const root of [paths.queue, paths.failed]) {
+      for (const name of list(root)) {
+        const item = readJson(join(root, name, `${key}.json`))?.item;
+        if (item) return item;
+      }
+    }
+    return null;
+  }
+  /** True when Bee answered that it has no such item, as against not answering. */
+  const isGone = (e) => /\bnot found\b|\b404\b/i.test(String(e?.message ?? e));
+  /** What a failed `bee … get` said, in one line: the CLI prints how it is used after the reason. */
+  const beeSaid = (e) => String(e?.message ?? e).split(/\r?\n/)[0].trim().slice(0, 240);
+
+  /**
+   * A conversation's summary and transcript: from Bee, or the router's own copy when Bee doesn't
+   * hand it over. When Bee isn't answering and there is no copy, that is the error; "Bee doesn't
+   * have it any more" is only said when Bee said so.
+   */
   async function getConversation(id) {
     id = String(id);
     if (!/^\d+$/.test(id)) throw new Error("Not a conversation");
-    const cached = previews.get(id);
-    if (cached && now() - cached.at < 5 * 60_000) return cached.data;
     const key = keyOf("conversation", id);
+    const kept = keptPreview(key);
+    if (kept) return kept;
 
-    let c = null, source = "bee";
+    let c = null, source = "bee", gone = false;
     try {
       c = (await bee.json("conversations", "get", id)).conversation ?? null;
-    } catch {
-      source = "queue";
-      for (const root of [paths.queue, paths.failed]) {
-        for (const name of list(root)) c ??= readJson(join(root, name, `${key}.json`))?.item ?? null;
-      }
+      gone = !c;
+    } catch (e) {
+      gone = isGone(e);
+      c = ownCopy(key);
+      if (c) source = "queue";
+      else if (!gone) throw new Error(beeSaid(e));
     }
     if (!c) {
       const d = state.items[key];
       if (!d) throw new Error(`Conversation ${id} not found`);
       return {
         id, title: d.title || `Conversation ${id}`, startedAt: d.startedAt ?? d.at ?? null, minutes: d.minutes ?? null,
-        where: d.where ?? "", state: null, shortSummary: d.title || "", summary: "(Bee doesn't have it any more.)", utterances: [], source: "state",
+        where: d.where ?? "", state: null, shortSummary: d.title || "", summary: "(Bee doesn't have it any more.)", utterances: [], source: "state", gone: true,
       };
     }
     const a = about(c, cfg.timeZone);
-    const data = {
+    return keepPreview(key, {
       id,
       title: a.topic,
       startedAt: a.startedAt,
@@ -738,10 +767,44 @@ export function createRouter(loaded, {
       summary: c.summary ?? "",
       utterances: utterances(c).map((u) => ({ speaker: speakerOf(u) ?? "?", text: u.text.trim(), at: iso(u.spoken_at) })),
       source,
-    };
-    previews.set(id, { at: now(), data });
-    if (previews.size > 30) previews.delete(previews.keys().next().value);
-    return data;
+      gone,
+    });
+  }
+
+  /**
+   * One item the router took in, by its key: a conversation as getConversation() gives it, or the
+   * whole text of a todo, voice note, daily summary or fact and what Bee says about it now
+   * ({ key, type, id, text, createdAt, fields, source, gone }; fields as TYPES[type].read() names them).
+   */
+  async function getItem(key) {
+    key = String(key ?? "");
+    const { type, id: idInKey } = parseKey(key);
+    if (type === "conversation") return getConversation(idInKey);
+    const t = TYPES[type];
+    if (!t?.get || !/^[a-z]+-[A-Za-z0-9_-]{1,64}$/.test(key)) throw new Error("Not an item");
+    const kept = keptPreview(key);
+    if (kept) return kept;
+    const rec = state.items[key];
+    if (!rec) throw new Error(`${t.label[0].toUpperCase()}${t.label.slice(1)} ${idInKey} not found`);
+    // The key is a tidied copy of the id; the record has it as Bee wrote it. It goes to the Bee CLI
+    // as an argument, so nothing the CLI could take for an option is ever asked for.
+    const id = String(rec.id ?? idInKey);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) throw new Error("Not an item");
+
+    let x = null, source = "bee", gone = false;
+    try {
+      x = oneOf(type, await bee.json(...t.get, id));
+      if (!x) throw new Error(`bee ${t.get.join(" ")} answered without the ${t.label}`);
+    } catch (e) {
+      gone = isGone(e);
+      x = ownCopy(key);
+      if (x) source = "queue";
+      else if (!gone) throw new Error(beeSaid(e));
+    }
+    // Bee has deleted it and nothing of it waits here: what is left is the line the router kept.
+    if (!x) return { key, type, id, text: rec.title ?? "", createdAt: rec.startedAt ?? null, fields: {}, source: "state", gone: true };
+    const read = t.read(x, cfg.timeZone ?? state.beeTimeZone ?? undefined);
+    return keepPreview(key, { key, type, id, text: read.text, createdAt: read.createdAt, fields: read.fields, source, gone });
   }
 
   /** The places Bee sees you at most, for picking a saved place in the console. */
@@ -1365,7 +1428,7 @@ export function createRouter(loaded, {
     // for the console
     status, LOG, log, snapshot,
     config: () => editableView(cfg),
-    updateConfig, sweep: () => sweep(), retry, resend, dismiss, setOverride, getConversation, getBeeLocations,
+    updateConfig, sweep: () => sweep(), retry, resend, dismiss, setOverride, getConversation, getItem, getBeeLocations,
     checkDestinations: (o) => checkDestinations(o),
     // for the command line
     start, once, stop, reload, init, lock, unlock, bee, plan, deliverPlan, dryRun, alertTest, drain, probeFollowUps, checkAlerts,

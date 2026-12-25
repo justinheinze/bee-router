@@ -338,20 +338,25 @@ const TALKS = [
 
 const TODOS = [
   // Longer than the 90 characters the router keeps of a title.
-  { id: 301, at: -68 * HOUR, text: "Send Contoso the onboarding checklist, the carrier list template and the sandbox credentials before Friday" },
-  { id: 302, at: -3 * HOUR, text: "Book the dog sitter for the cabin weekend" },
+  // Ticked off in Bee a day after the router took it in: the row shows it as Bee has it now.
+  { id: 301, at: -68 * HOUR, doneAt: -40 * HOUR, text: "Send Contoso the onboarding checklist, the carrier list template and the sandbox credentials before Friday" },
+  { id: 302, at: -3 * HOUR, alarm: 21 * HOUR, text: "Book the dog sitter for the cabin weekend" },
   ...(TROUBLE ? [{ id: 303, at: -44 * MIN, text: "Renew the parking permit" }] : []),
 ];
 const NOTES = [{
   id: 41, at: -25 * HOUR,
   text: "remember to send the booth photos to marketing and ask about the banner for the spring event",
   clean: "Send the booth photos to marketing, and ask about the banner for the spring event.",
+  reply: "Got it. I added a todo for the photos.",
+  followUp: "Do you want a reminder about the banner a week before the spring event?",
+  todos: ["Send the booth photos to marketing"],
 }];
 const FACTS = [{ id: 88, at: -73 * HOUR, text: "Biscuit is allergic to chicken." }];
 const DAILIES = [{
   id: 12, at: -9.5 * HOUR,
   short: "A day on the expo floor, then dinner plans at home.",
   text: "Spent the day at the Riverside Freight Expo and met Northwind Traders and Fabrikam, who both want pricing. In the evening, planned Saturday's dinner with Sam.",
+  email: "Two threads are waiting for an answer:\n- Contoso asked for onboarding dates\n- The hotel sent the invoice for the expo",
 }];
 
 /** A conversation as `bee conversations get` prints it. */
@@ -573,11 +578,14 @@ function story(p, router) {
   const bee = (change) => () => p.setWorld(change);
 
   for (const t of TALKS) at(t.at + (t.minutes + 2) * MIN, bee((w) => w.conversations.push(conversation(t))));
-  for (const x of TODOS) at(x.at + MIN, bee((w) => w.todos.unshift({ id: x.id, text: x.text, completed: false, alarm_at: null, created_at: T + x.at })));
+  for (const x of TODOS) {
+    at(x.at + MIN, bee((w) => w.todos.unshift({ id: x.id, text: x.text, completed: false, alarm_at: x.alarm == null ? null : T + x.alarm, created_at: T + x.at })));
+    if (x.doneAt != null) at(x.doneAt, bee((w) => { w.todos.find((t) => t.id === x.id).completed = true; }));
+  }
   for (const x of NOTES) {
     at(x.at + MIN, bee((w) => w.journals.unshift({
       id: x.id, text: x.text, state: "PROCESSED", created_at: T + x.at,
-      ai_response: { cleaned_up_text: x.clean, message: "Got it.", follow_up: null, todos: [] },
+      ai_response: { cleaned_up_text: x.clean, message: x.reply, follow_up: x.followUp, todos: x.todos },
     })));
   }
   for (const x of FACTS) at(x.at + MIN, bee((w) => w.facts.unshift({ id: x.id, text: x.text, tags: ["pets"], confirmed: true, created_at: T + x.at })));
@@ -585,7 +593,8 @@ function story(p, router) {
     const midnight = new Date(T + x.at); midnight.setHours(0, 0, 0, 0);
     at(x.at + MIN, bee((w) => w.daily_summaries.unshift({
       id: x.id, date_time: midnight.getTime() - 1, created_at: T + x.at, short_summary: x.short, summary: x.text,
-      conversations_count: 5, locations: [{ address: VENUE.address }, { address: HOME.address }],
+      conversations_count: 5, locations: [{ address: VENUE.address }, { address: HOME.address }, { address: OFFICE.address }, { address: GYM.address }],
+      email_summary: x.email, calendar_summary: null,
     })));
   }
 

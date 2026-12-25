@@ -197,6 +197,7 @@ test("nothing the console serves holds a secret or a destination's address", asy
       (await call(s.port, { path: "/api/status" })).text,
       (await call(s.port, { path: "/api/config" })).text,
       (await call(s.port, { path: "/api/conversation/6101" })).text,
+      (await call(s.port, { path: "/api/item/conversation-6101" })).text,
       (await write(s.port, "/api/check")).text,
       (await call(s.port)).text,
     ].join("\n");
@@ -294,6 +295,37 @@ test("sending again, reading a conversation, and Bee's places", async () => {
 
     const places = await call(s.port, { path: "/api/bee/locations" });
     assert.deepEqual(places.json.clusters.map((c) => [c.address, c.lat, c.lng, c.visits]), [["12 Example Lane, Springfield", 42.12, -72.55, 14]]);
+  } finally { await s.cleanup(); }
+});
+
+test("reading an item from the page, by its key: whatever its type, and only what the router took in", async () => {
+  const s = await setup({ change: (c) => { c.routes.Personal.on = ["conversation", "todo", "journal"]; } });
+  try {
+    await s.router.once();
+    s.clock.t += 10 * MIN;
+    s.p.setWorld((w) => {
+      w.todos.unshift({ id: 2, text: "Send the contract to Dana", completed: true, created_at: s.clock.t - MIN });
+      w.journals.unshift({ id: 9, state: "PROCESSED", text: "note to self about the garden", created_at: s.clock.t - MIN, ai_response: { cleaned_up_text: "Note to self about the garden." } });
+    });
+    s.record({ id: 6351, short_summary: "Pricing call with Acme" });
+    await s.router.once();
+
+    const todo = await call(s.port, { path: "/api/item/todo-2" });
+    assert.equal(todo.status, 200);
+    assert.deepEqual(Object.keys(todo.json).sort(), ["createdAt", "fields", "gone", "id", "key", "source", "text", "type"]);
+    assert.deepEqual([todo.json.type, todo.json.text, todo.json.fields.completed, todo.json.source], ["todo", "Send the contract to Dana", true, "bee"]);
+    assert.equal((await call(s.port, { path: "/api/item/journal-9" })).json.text, "Note to self about the garden.");
+    const talk = await call(s.port, { path: "/api/item/conversation-6351" });
+    assert.equal(talk.json.utterances.length, 2);
+    assert.deepEqual(talk.json, (await call(s.port, { path: "/api/conversation/6351" })).json);
+
+    const unknown = await call(s.port, { path: "/api/item/todo-77" });
+    assert.equal(unknown.status, 400);
+    assert.match(unknown.json.error, /^Todo 77 not found$/);
+    assert.equal((await call(s.port, { path: "/api/item/photo-1" })).status, 400);
+    for (const bad of ["/api/item/todo-..%2F..%2Fstate", "/api/item/todo-../../state", "/api/item/todo", "/api/item/TODO-2", "/api/item/todo-2/x", "/api/item/"]) {
+      assert.equal((await call(s.port, { path: bad })).status, 404, bad);
+    }
   } finally { await s.cleanup(); }
 });
 
