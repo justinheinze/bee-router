@@ -366,7 +366,7 @@
   }
 </style>
 </head>
-<body>
+<body data-tailscale-owner="__TAILSCALE_OWNER__">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-activity" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
   <symbol id="i-digest" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
@@ -528,6 +528,7 @@
         <section class="card pad">
           <div class="editor-head">
             <h2>Router configuration</h2>
+            <button type="button" id="openEditor" class="link" hidden>Open editor</button>
             <button type="button" id="lockEditor" class="link" hidden>Lock editor</button>
           </div>
           <div id="routeMap"></div>
@@ -808,6 +809,10 @@ function navigate() {
   }
   if (moved) scrollTo(0, 0);
   if (moved && (view === "rules" || view === "settings")) rereadConfig();
+  if (config && view === "settings" && sub.settings === "config" && openOnVisit) {
+    openOnVisit = false;
+    openWithTailscale();
+  }
   if (!last) return;
   if (view === "digest") renderDigest();
   if (view === "settings") { renderDestinations(); if (sub.settings === "log") renderLog(true); }
@@ -1893,6 +1898,9 @@ $("#settingsForm").addEventListener("submit", (ev) => {
 
 // ---- full config. The key and draft live in this tab only.
 const editorText = $("#configJSON"), editorMsg = $("#editorMsg");
+let tailscaleOwner = window.isSecureContext && document.body.dataset.tailscaleOwner === "true";
+let openOnVisit = tailscaleOwner;
+$("#unlockEditor").hidden = tailscaleOwner;
 let editorToken = "", editorState = null, proof = null, editorBusy = false, editorTimer;
 let checkingEditor = false, reviewedId;
 
@@ -1917,7 +1925,7 @@ async function checkEditor() {
     $("#agentDraft").hidden = !state.proposal;
   } catch (err) {
     if (loaded !== editorState || editorBusy) return;
-    if (err.status === 401) lockEditor();
+    if (err.status === 401) lockEditor(true);
     if (err.status === 409) resetReview();
     say(editorMsg, err.message, "err");
   } finally { checkingEditor = false; }
@@ -1937,12 +1945,14 @@ function resetReview() {
   $("#diffList").replaceChildren();
   $("#diffWarnings").textContent = "";
 }
-function lockEditor() {
+function lockEditor(denied = false) {
+  if (denied) tailscaleOwner = false;
   clearTimeout(editorTimer);
   editorToken = editorText.value = $("#editorKey").value = "";
   editorState = null;
   resetReview();
-  $("#unlockEditor").hidden = false;
+  $("#unlockEditor").hidden = tailscaleOwner;
+  $("#openEditor").hidden = !tailscaleOwner;
   $("#lockEditor").hidden = $("#editorBody").hidden = true;
   say(editorMsg, "");
 }
@@ -1951,7 +1961,8 @@ function displayConfig(data) {
   editorText.value = pretty(data.config);
   editorText.scrollTop = 0;
   resetReview();
-  $("#unlockEditor").hidden = true;
+  $("#openEditor").hidden = $("#unlockEditor").hidden = true;
+  $("#lockEditor").textContent = tailscaleOwner ? "Close editor" : "Lock editor";
   $("#lockEditor").hidden = $("#editorBody").hidden = false;
   $("#restoreEditor").hidden = !data.hasBackup;
   $("#agentDraft").hidden = !data.proposal;
@@ -1999,7 +2010,7 @@ async function editorAction(action) {
       if (token !== editorToken) return;
       displayConfig(data);
       clearTimeout(editorTimer);
-      editorTimer = setTimeout(() => { lockEditor(); say(editorMsg, "Key expired. Unlock again to continue."); },
+      if (token) editorTimer = setTimeout(() => { lockEditor(); say(editorMsg, "Key expired. Unlock again to continue."); },
         Math.max(0, Number(token.split(".")[1]) - clock()));
       say(editorMsg, data.proposal ? "Review the pending agent proposal above." : "");
     } else if (action === "dismiss") {
@@ -2032,7 +2043,7 @@ async function editorAction(action) {
       }
     }
   } catch (err) {
-    if (err.status === 401 || action === "unlock") lockEditor();
+    if (err.status === 401 || action === "unlock") lockEditor(err.status === 401);
     if (err.status === 409) resetReview();
     say(editorMsg, err.message, "err");
   } finally {
@@ -2041,6 +2052,13 @@ async function editorAction(action) {
     for (const b of buttons) b.disabled = false;
   }
 }
+function openWithTailscale() {
+  $("#openEditor").hidden = false;
+  if (!tailscaleOwner || editorBusy || saving) return;
+  editorToken = null; // No grant to send or expire. Serve identifies each request.
+  editorAction("unlock");
+}
+$("#openEditor").onclick = openWithTailscale;
 $("#unlockEditor").addEventListener("submit", e => {
   e.preventDefault();
   if (editorBusy || saving) return;
@@ -2050,7 +2068,7 @@ $("#unlockEditor").addEventListener("submit", e => {
   editorAction("unlock");
 });
 $("#lockEditor").onclick = () => { if (discardDraft()) lockEditor(); };
-addEventListener("pagehide", lockEditor);
+addEventListener("pagehide", () => lockEditor());
 editorText.oninput = () => { resetReview(); say(editorMsg, "Unsaved changes."); };
 for (const [id, action] of Object.entries({
   reloadEditor: "reload", formatEditor: "format", previewEditor: "preview", applyEditor: "apply",

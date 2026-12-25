@@ -610,17 +610,40 @@ and tell the router the name it will be reached by:
 
 ### Edit the configuration
 
-Open **Settings → Config** to see how routes connect to destinations. To change the JSON, open the
-console on localhost or over private HTTPS. On the machine running Worker Bee, run this command
-from the config folder, or specify the same `--config` file the router uses.
+Open **Settings → Config** to see how routes connect to destinations. The JSON editor shows the
+entire config file, including any credentials written literally in it. Use `${NAME}` references
+and keep the values in `.env`. The editor never expands them.
+
+**With a temporary key** (default), open the console on localhost or over private HTTPS. On the
+machine running Worker Bee, run this command from the config folder, or specify the same
+`--config` file the router uses.
 
 ```sh
 bee-router config-key
 ```
 
 Paste the key into **Unlock**. Keep it out of chats and URLs. It grants owner access for 30 minutes
-or until the router restarts. The editor shows the JSON file, including any credentials written
-literally in it. Use `${NAME}` references and keep the values in `.env`. The editor never expands them.
+or until the router restarts.
+
+**With Tailscale Serve** on a Linux router, you can skip the key for one Tailscale login. Keep
+`console.host` at `127.0.0.1` and use [Serve](https://tailscale.com/docs/features/tailscale-serve)
+to proxy private HTTPS directly to Worker Bee. Add the Serve hostname to `console.allowHosts`.
+Put the same hostname (including any nonstandard port) and your exact Tailscale login in the
+`.env` file beside your config. For example, use the following settings for a console on port 4747.
+
+```text
+BEE_ROUTER_TAILSCALE_HOST=mybox.tailnet-name.ts.net:4747
+BEE_ROUTER_TAILSCALE_LOGIN=alice@example.com
+```
+
+Restart Worker Bee and open **Settings → Config** at that HTTPS address. Any device signed in
+as that user can edit destinations and programs. Only enable this on a trusted host where Serve
+is the only root-owned proxy to the console. Worker Bee checks the login, HTTPS origin and
+root-owned loopback connection on every editor request. If it cannot verify the connection
+through `/proc/net/tcp`, the key is still required. **Close editor** clears the draft. You can
+reopen it while signed in. Remove the two settings and restart to return to key-only access.
+
+**Review and save**
 
 1. Edit the JSON and select **Review changes**. Worker Bee checks the schema and routing rules, lists missing settings, and shows the old and new values. This step sends no recordings.
 2. Check which destinations will receive private data and which programs will run. Changes to a destination can also affect its queue. Select **Apply changes** to save and update the running router.

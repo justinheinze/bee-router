@@ -7,11 +7,12 @@
 //   - The Host header must be the console's own, which stops DNS rebinding.
 //   - A change needs the X-Bee-Console header and a JSON body, which a page on another site can't
 //     send without the browser first asking, and the console never answers that question with yes.
-//   - Full config access requires a separate owner key. Normal requests get only the limited view.
+//   - Full config access requires a key or the explicitly trusted Tailscale Serve identity.
 //   - The page's script runs under a one-time nonce, so text from a conversation can't run as code.
 
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,11 +40,29 @@ const csp = (nonce) => [
   "frame-ancestors 'none'",
 ].join("; ");
 
+// Serve strips client-supplied identity headers. On a shared machine a local process could
+// still connect directly and forge them. Check the connecting side of the loopback TCP pair
+// for the root-owned proxy on Linux. If we can't verify it, keep requiring a key.
+async function fromServe(req, { host, login, readTCP = () => readFile("/proc/net/tcp", "utf8") }) {
+  const { socket, headers } = req;
+  if (!login || !host || !/^[a-z0-9.-]+\.ts\.net(:\d+)?$/.test(host) ||
+      headers.host !== host || headers["tailscale-user-login"] !== login ||
+      socket.localAddress !== "127.0.0.1" || socket.remoteAddress !== "127.0.0.1") return false;
+  const address = port => "0100007F:" + port.toString(16).toUpperCase().padStart(4, "0");
+  const peer = address(socket.remotePort), local = address(socket.localPort);
+  try {
+    return (await readTCP(socket)).split("\n").some(line => {
+      const fields = line.trim().split(/\s+/);
+      return fields[1] === peer && fields[2] === local && fields[3] === "01" && fields[7] === "0";
+    });
+  } catch { return false; }
+}
+
 /**
  * router: what createRouter() returns.
  * Returns the HTTP server; `server.ready` resolves with the port once it is listening.
  */
-export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHosts = [], pagePath = join(HERE, "console.html") } = {}) {
+export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHosts = [], pagePath = join(HERE, "console.html") } = {}, tailscale = {}) {
   // allowHosts: other names it is reached by, e.g. through `tailscale serve` ("box.tailnet.ts.net").
   const allowed = new Set(allowHosts.map((h) => String(h).toLowerCase()));
   const allow = (p) => { for (const h of ["127.0.0.1", "localhost", "[::1]", host]) allowed.add(`${h}:${p}`.toLowerCase()); };
@@ -74,11 +93,13 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
     let url;
     try { url = new URL(req.url, "http://x"); } catch { return send(400, { error: "Bad request" }); }
     const path = url.pathname;
+    const isOwner = () => host === "127.0.0.1" && fromServe(req, tailscale);
     try {
       if (req.method === "GET" || req.method === "HEAD") {
         if (path === "/") {
           const nonce = randomBytes(16).toString("base64");
-          const page = readFileSync(pagePath, "utf8").replaceAll("__NONCE__", nonce);
+          const page = readFileSync(pagePath, "utf8").replaceAll("__NONCE__", nonce)
+            .replace("__TAILSCALE_OWNER__", String(await isOwner()));
           res.writeHead(200, { ...headers("text/html; charset=utf-8"), "Content-Security-Policy": csp(nonce) });
           return res.end(req.method === "HEAD" ? undefined : page);
         }
@@ -107,7 +128,10 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
       if (origin && !allowed.has(String(origin).replace(/^https?:\/\//i, "").toLowerCase())) return send(403, { error: "Wrong origin" });
       if (path === "/api/editor" && req.method === "POST") {
         const input = await readBody(req);
-        const role = router.editor.authorize(req.headers["x-worker-bee-key"]);
+        // Never upgrade a supplied grant, including a review-only MCP token.
+        const key = req.headers["x-worker-bee-key"];
+        const role = key === undefined && origin === "https://" + hostName && await isOwner()
+          ? "owner" : router.editor.authorize(key);
         if (!role) return send(401, { error: "Invalid or expired key. Run bee-router config-key again." });
         return send(200, router.editor.request(role, input));
       }

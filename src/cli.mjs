@@ -144,7 +144,12 @@ export async function main(argv, { out = (s = "") => process.stdout.write(`${s}\
         process.on("SIGTERM", shutDown);
         try {
           router.lock();   // before the console: a second router on the same data stops here
-          if (loaded.cfg.console.enabled !== false && !flags["no-console"]) server = startConsole(router, loaded.cfg.console);
+          if (loaded.cfg.console.enabled !== false && !flags["no-console"]) {
+            server = startConsole(router, loaded.cfg.console, {
+              login: loaded.env("BEE_ROUTER_TAILSCALE_LOGIN"),
+              host: loaded.env("BEE_ROUTER_TAILSCALE_HOST"),
+            });
+          }
           await router.start();
         } catch (e) {
           closeConsole();

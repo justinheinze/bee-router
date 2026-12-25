@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { readdirSync, existsSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
 import { startConsole } from "../src/console.mjs";
+import { accessFor } from "../src/editor.mjs";
 import { conv, sampleRaw, receiver, project, until, T0, ROOT, readFileSync, writeFileSync, mkdirSync, join } from "../test-support/helpers.mjs";
 
 const MIN = 60_000;
@@ -134,6 +135,47 @@ test("the page that ships with the router is one document with a nonce on its st
   for (const tag of html.match(/<(script|style)\b[^>]*>/g) ?? []) assert.match(tag, /nonce="__NONCE__"/, tag);
   assert.ok(!/\son[a-z]+\s*=\s*["']/i.test(html.replace(/<script[\s\S]*?<\/script>/g, "")), "no inline event handlers: the policy would block them");
   assert.ok(!/<script[^>]+src=|<link[^>]+href="https?:/i.test(html), "nothing is loaded from another site");
+});
+
+test("only the configured Tailscale Serve owner can open the editor without a key", async t => {
+  const s = await setup();
+  t.after(s.cleanup);
+  s.router.lock();
+  const host = "box.example.ts.net:4747", login = "alice@example.com";
+  const headers = { Host: host, Origin: "https://" + host, "Tailscale-User-Login": login };
+  let uid = 0;
+  const address = port => "0100007F:" + port.toString(16).toUpperCase().padStart(4, "0");
+  const readTCP = async socket => {
+    if (uid == null) throw new Error("no procfs");
+    return `  1: ${address(socket.remotePort)} ${address(socket.localPort)} 01 0:0 00:0 0 ${uid} 0 123`;
+  };
+  const start = async options => {
+    const server = startConsole(s.router, { port: 0, allowHosts: [host, "other.example.ts.net"] }, options);
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    return server.ready;
+  };
+  const read = (port, extra) => write(port, "/api/editor", { action: "read" }, { headers: { ...headers, ...extra } });
+  assert.equal((await read(await start())).status, 401);
+  const port = await start({ host, login, readTCP });
+  const page = await call(port, { headers });
+  assert.match(page.text, /data-tailscale-owner="true"/);
+  assert.ok(!page.text.includes(login));
+  assert.deepEqual((await read(port)).json.config, s.p.load().raw);
+  for (const extra of [
+    { Origin: "" }, { Origin: "http://" + host }, { Origin: "https://other.example.ts.net" },
+    { Host: "other.example.ts.net", Origin: "https://other.example.ts.net" },
+    { "Tailscale-User-Login": "other@example.com" }, { "Tailscale-User-Login": "" },
+    { "X-Worker-Bee-Key": "invalid" }, { "X-Worker-Bee-Key": "" },
+  ]) assert.equal((await read(port, extra)).status, 401);
+  const agent = accessFor(s.p.load(), "agent").token;
+  const view = (await read(port, { "X-Worker-Bee-Key": agent })).json;
+  assert.equal(view.canApply, false);
+  assert.equal(view.config.destinations.docs.url, undefined);
+  uid = 1000;
+  assert.equal((await read(port)).status, 401);
+  assert.match((await call(port, { headers })).text, /data-tailscale-owner="false"/);
+  uid = null;
+  assert.equal((await read(port)).status, 401);
 });
 
 test("only the console's own names are answered", async () => {
