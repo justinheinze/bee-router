@@ -67,20 +67,35 @@ function pagesFromSources() {
   return pages;
 }
 
-function code(source, lang) {
-  const names = { sh: 'Terminal', json: 'JSON', jsonc: 'JSON with comments', js: 'JavaScript', python: 'Python', markdown: 'Markdown', yaml: 'YAML' };
+function code(source, lang, label) {
+  const names = {
+    sh: 'Terminal', powershell: 'Windows (PowerShell)', json: 'JSON',
+    jsonc: 'JSON with comments', js: 'JavaScript', python: 'Python', markdown: 'Markdown', yaml: 'YAML',
+  };
   // Match tokens before escaping so both display and copy preserve the exact source.
   const tokens = lang.startsWith('json') ? /"(?:\\.|[^"\\])*"|\/\/[^\n]*|\b(?:true|false|null|\d+)\b/g
-    : lang === 'sh' ? /#[^\n]*|^[\w.-]+|--[\w-]+/gm : null;
+    : lang === 'sh' ? /#[^\n]*|^[\w.-]+|--[\w-]+/gm
+    : lang === 'powershell' ? /#[^\n]*|"(?:`.|[^"`])*"|'(?:''|[^'])*'|^[A-Za-z][\w.-]*|(?<=\s)--?[A-Za-z][\w-]*/gm : null;
   let html = '', last = 0;
   if (tokens) for (const m of source.matchAll(tokens)) {
     const end = m.index + m[0].length;
     const cls = /^(#|\/\/)/.test(m[0]) ? 'comment'
-      : m[0].startsWith('"') && !/^\s*:/.test(source.slice(end)) ? 'value' : 'key';
+      : (m[0].startsWith('"') || m[0].startsWith("'")) && !/^\s*:/.test(source.slice(end)) ? 'value' : 'key';
     html += esc(source.slice(last, m.index)) + `<span class="${cls}">${esc(m[0])}</span>`;
     last = end;
   }
-  return `<div class="snippet"><div>${names[lang] || 'Example'}<button class="copy" hidden><svg viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 4V3H3v9h1"/></svg><span aria-live="polite">Copy</span></button></div><pre tabindex="0"><code>${html + esc(source.slice(last))}</code></pre></div>`;
+  return `<div class="snippet"><div><span>${label || names[lang] || 'Example'}</span><button class="copy" hidden><svg viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 4V3H3v9h1"/></svg><span aria-live="polite">Copy</span></button></div><pre tabindex="0"><code>${html + esc(source.slice(last))}</code></pre></div>`;
+}
+
+function codeGroup(unix, win) {
+  return `<div class="os-tabs" data-os-tabs>` +
+    `<div class="os-bar" role="tablist" aria-label="Operating system" hidden>` +
+      `<button type="button" role="tab" data-os="unix" aria-selected="true">macOS / Linux</button>` +
+      `<button type="button" role="tab" data-os="windows" aria-selected="false" tabindex="-1">Windows (PowerShell)</button>` +
+    `</div>` +
+    `<div class="os-panel" role="tabpanel" data-os="unix">${code(unix.code, unix.lang, 'macOS / Linux')}</div>` +
+    `<div class="os-panel" role="tabpanel" data-os="windows">${code(win.code, win.lang, 'Windows (PowerShell)')}</div>` +
+  `</div>`;
 }
 
 export function build(out) {
@@ -110,6 +125,7 @@ export function build(out) {
     index(p.title, p.url);
     const body = render(rest, {
       code,
+      codeGroup,
       text(s) { section.text += ' ' + s; },
       heading({ level, text }) {
         const id = anchorOf(text);

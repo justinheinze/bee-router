@@ -93,6 +93,9 @@ test("mistakes are said in the words of the config", () => {
   assert.match(errorsOf((c) => { c.console = { quick: [{ label: "Lead", route: "Sales" }] }; return c; })[0], /console\.quick\[0\] \(Lead\): "Sales" isn't one of your routes/);
   assert.match(errorsOf((c) => { c.kinds["two words"] = {}; return c; })[0], /kinds\.two words: a kind's name is one short word/);
   assert.match(errorsOf((c) => { c.destinations["bad/name"] = { type: "webhook", url: "https://x.example.com" }; return c; })[0], /destinations\.bad\/name: a name is letters, digits/);
+  assert.match(errorsOf((c) => { c.destinations.CON = { type: "webhook", url: "https://x.example.com" }; return c; })[0], /destinations\.CON: "CON" can't be used as a folder name on Windows/);
+  assert.match(errorsOf((c) => { c.destinations["notes."] = { type: "webhook", url: "https://x.example.com" }; return c; })[0], /destinations\.notes\.: "notes\." can't be used as a folder name on Windows/);
+  assert.match(errorsOf((c) => { c.destinations.DOCS = { type: "webhook", url: "https://x.example.com" }; return c; })[0], /destinations\.DOCS: conflicts with "docs"/);
   assert.match(errorsOf((c) => { c.destinations.notes = { type: "file", dir: "notes", name: "{{id}}" }; c.routes.Work.to = ["docs", "notes"]; return c; })[0], /destinations\.notes\.name: a destination is named by its key \("notes"\)\. For the file's name, write "filename"/);
 });
 

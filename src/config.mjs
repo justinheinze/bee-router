@@ -66,6 +66,7 @@ export function normalize(raw) {
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$/;
+const RESERVED_WIN = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const HOURS = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 const num = (n) => typeof n === "number" && Number.isFinite(n);
@@ -91,9 +92,14 @@ export function inspect(c) {
 
   // destinations
   if (!destNames.length) err(`destinations: add at least one, for example "n8n": { "type": "webhook", "url": "https://…" }`);
+  const seenDest = new Map();
   for (const [name, d] of Object.entries(c.destinations)) {
     const where = `destinations.${name}`;
     if (!NAME.test(name)) { err(`${where}: a name is letters, digits, spaces, "-", "_" or ".", up to 40, and starts with a letter or digit`); continue; }
+    if (/[. ]$/.test(name) || RESERVED_WIN.test(name)) { err(`${where}: "${name}" can't be used as a folder name on Windows`); continue; }
+    const lower = name.toLowerCase();
+    if (seenDest.has(lower)) { err(`${where}: conflicts with "${seenDest.get(lower)}" on case-insensitive file systems`); continue; }
+    seenDest.set(lower, name);
     if (!isObject(d)) { err(`${where}: write it as { "type": "webhook", … }`); continue; }
     if ("name" in d) { err(`${where}.name: a destination is named by its key ("${name}")${d.type === "file" ? `. For the file's name, write "filename"` : ""}`); continue; }
     const adapter = adapterFor(d.type);

@@ -35,6 +35,11 @@ test("docs navigation, anchors, assets and search targets resolve under a projec
   for (const entry of index) check("search.js", entry.url);
   assert.ok(index.some(item => item.url === "recipe-google-drive.html" && item.text.includes("Google")));
   assert.match(files.get("index.html"), /Your first delivery/);
+  assert.match(files.get("index.html"), /data-os-tabs/);
+  assert.match(files.get("index.html"), /data-os="unix"/);
+  assert.match(files.get("index.html"), /data-os="windows"/);
+  assert.match(files.get("index.html"), /npm\.cmd/);
+  assert.match(files.get("index.html"), /bee-router\.cmd/);
 });
 
 test("every published CLI and recipe example copies exactly as written", t => {

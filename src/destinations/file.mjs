@@ -27,10 +27,15 @@ const DEFAULT_NAME = "{{day}}-{{id}}-{{title | slug}}";
 const UNDATED_NAME = "{{type}}-{{id}}-{{title | slug}}";
 const RESULTS = "\n## Results\n";
 
+const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
 /** One safe file or folder name: no separators, no leading dots, nothing a file system refuses. */
-export const safeName = (s) => String(s ?? "")
-  .replace(/[\\/:*?"<>|\x00-\x1f]+/g, " ").replace(/\s+/g, " ").trim()
-  .replace(/^[. ]+/, "").replace(/[. ]+$/, "").slice(0, 120);
+export const safeName = (s) => {
+  const out = String(s ?? "")
+    .replace(/[\\/:*?"<>|\x00-\x1f]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/^[. ]+/, "").slice(0, 120).replace(/[. ]+$/, "");
+  return RESERVED.test(out) ? `_${out}`.slice(0, 120) : out;
+};
 
 function target(d, env, ctx) {
   const opts = { env: ctx.env, secrets: ctx.secrets };

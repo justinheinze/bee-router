@@ -51,6 +51,52 @@ for (const button of document.querySelectorAll('.copy')) {
   };
 }
 
+const tabGroups = [...document.querySelectorAll('[data-os-tabs]')];
+if (tabGroups.length) {
+  const storageKey = 'worker-bee-os';
+  const detectOs = () => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved === 'unix' || saved === 'windows') return saved;
+    } catch {}
+    const plat = navigator.userAgentData?.platform || navigator.platform || '';
+    return /Win/i.test(plat) ? 'windows' : 'unix';
+  };
+  const selectOs = (os, { save = false } = {}) => {
+    if (save) { try { localStorage.setItem(storageKey, os); } catch {} }
+    for (const group of tabGroups) {
+      for (const tab of group.querySelectorAll('[role="tab"]')) {
+        const active = tab.dataset.os === os;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+      }
+      for (const panel of group.querySelectorAll('[role="tabpanel"]')) {
+        panel.hidden = panel.dataset.os !== os;
+      }
+    }
+  };
+  for (const group of tabGroups) {
+    const bar = group.querySelector('.os-bar');
+    bar.hidden = false;
+    const tabs = [...bar.querySelectorAll('[role="tab"]')];
+    for (const tab of tabs) {
+      tab.onclick = () => selectOs(tab.dataset.os, { save: true });
+      tab.onkeydown = e => {
+        const i = tabs.indexOf(tab);
+        const next = e.key === 'ArrowRight' ? tabs[(i + 1) % tabs.length]
+          : e.key === 'ArrowLeft' ? tabs[(i + tabs.length - 1) % tabs.length]
+          : e.key === 'Home' ? tabs[0]
+          : e.key === 'End' ? tabs[tabs.length - 1] : null;
+        if (!next) return;
+        e.preventDefault();
+        selectOs(next.dataset.os, { save: true });
+        next.focus();
+      };
+    }
+  }
+  selectOs(detectOs());
+}
+
 const dialog = $('dialog');
 const input = $('dialog input');
 const results = $('#search-results');

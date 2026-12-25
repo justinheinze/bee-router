@@ -68,7 +68,7 @@ article:has(.route) { display: flex; flex-direction: column }
 article:has(.route) h1,article:has(.route) > p:first-of-type { order: -2 }
 .route + p { margin-bottom: 0 }
 .route ~ h2:first-of-type { margin-top: 24px }
-p,ul,ol,.table,.snippet,blockquote { margin: 16px 0 0 }
+p,ul,ol,.table,.snippet,.os-tabs,blockquote { margin: 16px 0 0 }
 article :is(h2,h3) + p { margin-top: 0 }
 ul,ol { padding-left: 1.6em }
 li { margin: 7px 0; padding-left: .25em }
@@ -80,6 +80,17 @@ code,pre { font: .9em/1.65 ui-monospace,"SF Mono",Menlo,Consolas,monospace }
 :not(pre) > code { padding: 2px 5px; background: var(--panel); border: 1px solid var(--rule); border-radius: 5px }
 .snippet { min-width: 0; background: var(--panel); border-radius: 12px; overflow: hidden }
 .snippet > div { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; padding: 2px 10px 2px 18px; border-bottom: 1px solid var(--rule); font-weight: 550; min-height: 40px }
+.os-tabs .os-panel + .os-panel { margin-top: 12px }
+.js .os-tabs { background: var(--panel); border-radius: 12px; overflow: hidden }
+.js .os-bar { display: flex; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--rule) }
+.js .os-bar button { font-size: 13px; font-weight: 560; color: var(--muted); padding: 0 11px; min-height: 36px; border-radius: 7px 7px 0 0; border-bottom: 2px solid transparent }
+.js .os-bar button:hover { color: var(--ink); background: transparent }
+.js .os-bar button[aria-selected="true"] { color: var(--honey); border-bottom-color: var(--accent) }
+.js .os-tabs .os-panel + .os-panel { margin-top: 0 }
+.js .os-tabs .snippet { margin: 0; border-radius: 0 }
+.js .os-tabs .snippet > div { justify-content: flex-end; border-bottom-color: transparent; padding-bottom: 0; min-height: 32px }
+.js .os-tabs .snippet > div > span { display: none }
+.js .os-tabs .snippet pre { padding-top: 2px }
 .copy { padding: 0 8px }
 .copy:hover { background: var(--paper) }
 .copy svg { width: 16px }

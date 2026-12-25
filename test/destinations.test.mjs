@@ -444,6 +444,10 @@ test("file: a title or a subfolder can't climb out of the folder", async () => {
     assert.equal(safeName('a/b\\c:d*e?"f<g>h|i'), "a b c d e f g h i");
     assert.equal(safeName("...hidden. "), "hidden");
     assert.equal(safeName("x".repeat(300)).length, 120);
+    assert.equal(safeName("CON"), "_CON");
+    assert.equal(safeName("nul.txt"), "_nul.txt");
+    assert.equal(safeName("com1"), "_com1");
+    assert.equal(safeName("a".repeat(119) + ".b"), "a".repeat(119));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

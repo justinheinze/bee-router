@@ -32,10 +32,14 @@ Worker Bee saves your Bee conversations as notes or sends them to a webhook or a
 
 ### Install Worker Bee
 
-Open a terminal on a Mac or Linux computer with Node.js 22 or newer. The command you’ll use is `bee-router`.
+Open a terminal on macOS, Linux, or Windows (PowerShell) with Node.js 22 or newer. The command you’ll use is `bee-router`.
 
 ```sh
 npm install -g github:justinheinze/bee-router
+```
+
+```powershell
+npm.cmd install -g github:justinheinze/bee-router
 ```
 
 ### Save a sample note
@@ -48,7 +52,13 @@ mkdir ~/bee && cd ~/bee &&
   bee-router test --sample --deliver
 ```
 
-Look for **notes: wrote** in the terminal. Open the Markdown file in `~/bee-notes` and you’ll find a summary and transcript of a fictional conversation about Northwind Logistics. The sample goes straight to the folder and won’t appear in the console.
+```powershell
+New-Item -ItemType Directory -Force "$HOME\bee" | Set-Location
+bee-router.cmd init
+bee-router.cmd test --sample --deliver
+```
+
+Look for **notes: wrote** in the terminal. Open the Markdown file in `~/bee-notes` (`$HOME\bee-notes` on Windows) and you’ll find a summary and transcript of a fictional conversation about Northwind Logistics. The sample goes straight to the folder and won’t appear in the console.
 
 ### Connect your Bee
 
@@ -60,6 +70,14 @@ bee login
 bee-router check
 ```
 
+```powershell
+npm.cmd install -g @beeai/cli
+bee.cmd login
+bee-router.cmd check
+```
+
+On Windows, `.cmd` works in PowerShell with default script settings. If you allow local scripts, you can drop `.cmd`.
+
 ### Record a conversation
 
 Start the router and leave this terminal open.
@@ -68,9 +86,13 @@ Start the router and leave this terminal open.
 bee-router
 ```
 
+```powershell
+bee-router.cmd
+```
+
 Record a short note to yourself, stop recording, and let Bee finish the summary and transcript. Open [the console](http://localhost:4747) on this computer to check the delivery. The new note will be in `~/bee-notes` beside your sample. On its first run, the router leaves earlier recordings alone.
 
-To stop, press **Ctrl+C**. If you want Worker Bee to start at login, run `bee-router service install` from the same folder after stopping it.
+To stop, press **Ctrl+C**. If you want Worker Bee to start at login, run `bee-router service install` (`bee-router.cmd service install` on Windows) from the same folder after stopping it.
 
 ### Choose a destination
 
@@ -675,6 +697,7 @@ client on the same machine, replacing the path with the absolute path to the act
 
 For another machine, use `ssh` as the command and
 `["-T", "your-host", "bee-router", "mcp", "--config", "/path/to/bee-router.json"]` as the arguments.
+On Windows, use `"command": "bee-router.cmd"` and a Windows path such as `"C:\\Users\\you\\bee\\bee-router.json"`.
 The server speaks MCP over standard input and output. It opens no additional network port.
 
 Try asking your agent to **propose skipping conversations shorter than 30 words**.
@@ -714,11 +737,13 @@ and for `run`, `--no-console`.
 they are safe to use while it is running. Save an item to test with
 `bee conversations get <id> --json > conversation.json`.
 
-`service install` writes a systemd user unit on Linux or a launchd agent on macOS and starts it.
-On Linux, `loginctl enable-linger` keeps it running while you are logged out. After editing the
-config by hand, `systemctl --user reload bee-router` (or sending the process `SIGHUP`) reads it
-again; changes to the console's own settings need a restart. Until the router has read the file
-again, the console says so and saves nothing, because a save would undo the edit.
+`service install` writes a systemd user unit on Linux, a launchd agent on macOS, or a Task
+Scheduler sign-in task on Windows and starts it. On Linux, `loginctl enable-linger` keeps it
+running while you are logged out. After editing the config by hand, `systemctl --user reload bee-router`
+(or sending the process `SIGHUP`) reads it again on Linux and macOS; on Windows, run
+`bee-router.cmd service install` again to restart the task. Changes to the console's own settings
+also need a restart. Until the router has read the file again, the console says so and saves
+nothing, because a save would undo the edit.
 
 ## Where things are kept
 
@@ -733,7 +758,8 @@ data/config.previous.json            previous config before the last full editor
 data/router.lock                     process ID and private editor key while the router is running
 ```
 
-Queued items hold transcripts. Keep the whole data folder private, including the lock and backup.\nWorker Bee creates the folder for you only (0700).
+Queued items hold transcripts. Keep the whole data folder private, including the lock and backup.
+On macOS and Linux, Worker Bee creates the folder for you only (0700). On Windows, keep it inside your user profile folder.
 
 ## Before you point it at something
 

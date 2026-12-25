@@ -289,7 +289,19 @@ export function render(blocks, ctx) {
     }
     throw new Error(`a block of the kind "${b.type}" can't be rendered`);
   };
-  return blocks.map(one).join("\n");
+  const out = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (ctx.codeGroup && b.type === "code" && b.lang === "sh" && blocks[i + 1]?.type === "code" && blocks[i + 1].lang === "powershell") {
+      say(b.code);
+      say(blocks[i + 1].code);
+      out.push(ctx.codeGroup(b, blocks[i + 1]));
+      i++;
+      continue;
+    }
+    out.push(one(b));
+  }
+  return out.join("\n");
 }
 
 /** Text that reached the page as Markdown and not as what it means: a sign the renderer missed something. */
