@@ -1,7 +1,7 @@
 // The engine: watches Bee, decides where each item goes, queues it, delivers it, and says how it went.
 //
 // On disk, in the data folder:
-//   state.json                       what has been handled, the console override, open problems and alerts
+//   state.json                       what has been handled, the console override and the ones that ended, open problems and alerts
 //   queue/<destination>/<key>.json   an item waiting to be delivered there
 //   failed/<destination>/<key>.json  one that failed delivery.maxAttempts times (Retry in the console)
 //   deliveries.jsonl                 one line per delivery, retry and failure
@@ -93,6 +93,7 @@ export function createRouter(loaded, {
     s.version ??= 2;
     s.since ??= backfill ? now() - cfg.delivery.historyDays * 86_400_000 : now();
     for (const k of ["items", "seen", "firstSeen", "attempts", "retryAfter", "problems", "alerts"]) s[k] ??= {};
+    if (!Array.isArray(s.pastOverrides)) s.pastOverrides = [];
     return s;
   }
   const state = loadState();
@@ -564,16 +565,32 @@ export function createRouter(loaded, {
     checkAlerts().catch((e) => log(`alerts couldn't be checked: ${e.message}`));   // close its alert now, not at the next look
   }
 
+  // The console override says what holds from one moment to another: "everything is work until
+  // three". It decides for every conversation recorded in that time, whenever Bee hands it over:
+  // minutes later, or days later from a device that was out of reach. So one that has ended is not
+  // forgotten; it moves to state.pastOverrides and stays until nothing from its time is taken in
+  // any more (delivery.historyDays).
+  const PAST_OVERRIDES_MAX = 500;
+
+  /** The one that is set ends here: ended early, replaced, or run out. */
+  function retireOverride(at) {
+    const cur = state.override;
+    if (!cur) return;
+    const ended = { mode: cur.mode, kind: cur.kind ?? null, setAt: cur.setAt, until: Math.min(cur.until, at) };
+    state.pastOverrides = [...state.pastOverrides, ended].slice(-PAST_OVERRIDES_MAX);
+    delete state.override;
+  }
+
   function setOverride({ mode, kind = null, minutes = 60, until = null, clear = false } = {}) {
+    const at = now();
     if (clear) {
-      delete state.override;
+      retireOverride(at);
       saveState();
       log("console override cleared");
       return null;
     }
     if (mode !== "skip" && !routesFor(cfg, "conversation").includes(mode)) throw new Error(`${mode} isn't one of your routes`);
     if (kind != null && kind !== "" && !KIND.test(kind)) throw new Error(`"${kind}" isn't a kind`);
-    const at = now();
     let untilMs;
     if (until != null) {
       untilMs = Number(until);
@@ -583,18 +600,30 @@ export function createRouter(loaded, {
       untilMs = at + mins * 60_000;
     }
     if (!Number.isFinite(untilMs) || untilMs <= at) throw new Error("It has to end in the future.");
-    state.override = { mode, kind: mode === "skip" ? null : (kind || null), setAt: new Date(at).toISOString(), until: untilMs };
+    const cur = state.override;
+    const nextKind = mode === "skip" ? null : (kind || null);
+    // The same thing asked for again while it is on is more time for it: it began when it first
+    // began, so a conversation that ended a minute ago is still covered. Anything else starts now.
+    const more = cur && at < cur.until && cur.mode === mode && (cur.kind ?? null) === nextKind;
+    const setAt = more ? cur.setAt : new Date(at).toISOString();
+    if (!more) retireOverride(at);
+    state.override = { mode, kind: nextKind, setAt, until: untilMs };
     saveState();
     log(`console override set: ${mode}${state.override.kind ? ` (${state.override.kind})` : ""} until ${new Date(untilMs).toLocaleTimeString()}`);
     return state.override;
   }
 
-  function pruneExpiredOverride() {
-    // An override that ran out is kept 30 more minutes, so a conversation from its window whose summary arrives late still follows it.
-    if (state.override && now() > state.override.until + 30 * 60_000) {
-      delete state.override;
-      saveState();
-    }
+  /** Moves an override that ran out to the ended ones, and forgets those too old to matter. */
+  function tidyOverrides() {
+    const at = now();
+    const ranOut = Boolean(state.override && at >= state.override.until);
+    if (ranOut) retireOverride(at);
+    // A conversation that started before this isn't looked at any more (pruneHistory).
+    const horizon = at - cfg.delivery.historyDays * 86_400_000;
+    const kept = state.pastOverrides.filter((o) => o.until >= horizon);
+    if (!ranOut && kept.length === state.pastOverrides.length) return;
+    state.pastOverrides = kept;
+    saveState();
   }
 
   /** Sends a conversation again, to the route given: a resend, or a correction. */
@@ -729,7 +758,7 @@ export function createRouter(loaded, {
   /** Routes one conversation and queues it. Returns the decision. */
   async function handleConversation(c) {
     const a = about(c, cfg.timeZone);
-    const r = await decide(c, { cfg, override: state.override, classifier, nowMs: now() });
+    const r = await decide(c, { cfg, override: state.override, pastOverrides: state.pastOverrides, classifier, nowMs: now() });
     // Stopped while it was being decided: a sorter cut short by the shutdown reads like one that
     // wasn't sure. Nothing is recorded, and the next start decides it afresh.
     if (stopped) return null;
@@ -915,7 +944,7 @@ export function createRouter(loaded, {
     if (sweeping) { again = true; return; }
     sweeping = true;
     status.lastSweepAt = new Date(now()).toISOString();
-    pruneExpiredOverride();
+    tidyOverrides();
     beeRefused = false;
     try {
       if (routesFor(cfg, "conversation").length) await sweepConversations();
@@ -1139,7 +1168,7 @@ export function createRouter(loaded, {
           schedule, place: placeFor(item, cfg), words: wordCount(utterances(item)),
         };
       } else {
-        decision = await decide(item, { cfg, override: state.override, classifier, nowMs: now() });
+        decision = await decide(item, { cfg, override: state.override, pastOverrides: state.pastOverrides, classifier, nowMs: now() });
       }
       if (decision.skip) return { key, type, skip: decision.skip, words: decision.words };
       to = destinationsOf(cfg, decision.route, decision.kind ?? decision.kindHint ?? null);
@@ -1197,7 +1226,7 @@ export function createRouter(loaded, {
     for (const item of conversations.filter((x) => isFinished(x, now()))) {
       const { conversation: c } = await bee.json("conversations", "get", String(item.id));
       if (!c) continue;
-      const r = await decide(c, { cfg, override: state.override, classifier, nowMs: now() });
+      const r = await decide(c, { cfg, override: state.override, pastOverrides: state.pastOverrides, classifier, nowMs: now() });
       const to = r.skip ? [] : destinationsOf(cfg, r.route, r.kind ?? r.kindHint ?? null);
       out.push({ id: String(c.id), title: about(c, cfg.timeZone).topic, startedAt: iso(c.start_time), skip: r.skip ?? null, route: r.route ?? null, kind: r.kind ?? r.kindHint ?? null, why: r.why ?? null, to, words: r.words });
     }

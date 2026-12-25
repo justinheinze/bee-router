@@ -161,14 +161,18 @@ export function activeOverride(c, override, nowMs = Date.now()) {
  * classifier: { label, route(c, { place }) → { route, confident }, noise(c, name) → { noise, confident } } or null.
  * label is who made the call, for the reason shown to people: "Claude's call".
  */
-export async function decide(c, { cfg, override = null, classifier = null, nowMs = Date.now() } = {}) {
+export async function decide(c, { cfg, override = null, pastOverrides = [], classifier = null, nowMs = Date.now() } = {}) {
   const rules = cfg.rules ?? {};
   const names = routesFor(cfg, "conversation");
   const utts = utterances(c);
   const words = wordCount(utts);
   const tag = spokenTag(utts, rules);
   const place = placeFor(c, cfg);
-  const ov = activeOverride(c, override, nowMs);
+  // The console override: the one that is set, then the ones that ended (pastOverrides, oldest
+  // first), from the latest back, so a conversation recorded across a change follows what was set
+  // last. One for a route that has since been removed is passed over.
+  const means = (o) => o?.mode === "skip" || names.includes(o?.mode);
+  const ov = [override, ...[...pastOverrides].reverse()].find((o) => means(o) && activeOverride(c, o, nowMs)) ?? null;
   if (classifier && classifier.enabled === false) classifier = null;
   const who = classifier?.label ?? "the classifier";
 
@@ -182,7 +186,7 @@ export async function decide(c, { cfg, override = null, classifier = null, nowMs
     return { route: tag.route, kind: tag.kind ?? null, kindHint: null, why: `said "${tag.matched}"`, schedule: scheduleFor(c, cfg), place, words };
   }
 
-  if (ov && names.includes(ov.mode)) {
+  if (ov) {
     return {
       route: ov.mode,
       kind: ov.kind ?? null,

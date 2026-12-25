@@ -179,9 +179,35 @@ test("the console override: a route for a while, or a pause; a spoken tag still 
   assert.equal((await decide(conv({ start_time: setAt + 1000 }), { cfg, override: paused, nowMs: now })).skip, "paused from the console");
   const tagged = said("Bee work, follow up with Acme.", { start_time: setAt + 60_000, end_time: setAt + 120_000 });
   assert.equal((await decide(tagged, { cfg, override: paused, nowMs: now })).route, "Work");
-  // An override for a route that has since been removed is ignored.
-  const gone = await decide(conv({ start_time: setAt + 1000 }), { cfg, override: { mode: "Hobby", setAt: new Date(setAt).toISOString(), until }, nowMs: now });
-  assert.equal(gone.route, "Personal");
+  // An override for a route that has since been removed is ignored: the word minimum counts again.
+  const gone = { mode: "Hobby", setAt: new Date(setAt).toISOString(), until };
+  assert.equal((await decide(conv({ start_time: setAt + 1000 }), { cfg, override: gone, nowMs: now })).route, "Personal");
+  assert.equal((await decide(short, { cfg, override: gone, nowMs: now })).skip, "only 5 words");
+});
+
+test("overrides that ended still decide for what was recorded under them; across a change, the later one counts", async () => {
+  const at = (minutes) => T0 + minutes * 60_000;
+  const ov = (mode, from, to, kind = null) => ({ mode, kind, setAt: new Date(at(from)).toISOString(), until: at(to) });
+  // Work for twenty minutes, then a pause that was ended at forty. Oldest first, as the router keeps them.
+  const pastOverrides = [ov("Work", 0, 20, "prospect"), ov("skip", 20, 40)];
+  const recorded = (from, to) => conv({ start_time: at(from), end_time: at(to) });
+  const d = (c, more = {}) => decide(c, { cfg, pastOverrides, nowMs: at(45), ...more });
+
+  assert.equal((await d(recorded(5, 15))).why, "override from the console (prospect)");
+  assert.equal((await d(recorded(25, 35))).skip, "paused from the console");
+  assert.equal((await d(recorded(15, 25))).skip, "paused from the console");   // across the change
+  const after = await d(recorded(41, 44));
+  assert.equal(after.route, "Personal");
+  assert.equal(after.why, "no rule matched");
+
+  // The one that is set comes before any that ended.
+  const current = await d(recorded(35, 50), { override: ov("Personal", 45, 90) });
+  assert.equal(current.route, "Personal");
+  assert.equal(current.why, "override from the console");
+  // One for a route that is gone is passed over, for an older one.
+  assert.equal((await d(recorded(5, 15), { override: ov("Hobby", 0, 90) })).why, "override from the console (prospect)");
+  // Days later, the time it was recorded is what counts, not the time it is looked at.
+  assert.equal((await d(recorded(5, 15), { nowMs: at(4 * 24 * 60) })).route, "Work");
 });
 
 test("a saved place: \"force\" decides, \"hint\" is passed to the classifier and is the fallback", async () => {

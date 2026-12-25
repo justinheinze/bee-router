@@ -566,15 +566,95 @@ test("from the console: send everything one way for a while, or pause", async ()
     assert.throws(() => r.setOverride({ mode: "Work", until: s.clock.t - 1 }), /has to end in the future/);
     assert.throws(() => r.setOverride({ mode: "Work", kind: "two words" }), /isn't a kind/);
 
-    // One that ran out is forgotten half an hour later, not at once: a late summary still follows it.
+    // One that ran out is no longer shown as on.
     r.setOverride({ mode: "Work", minutes: 5 });
     s.clock.t += 20 * MIN;
     await r.once();
     assert.equal(r.snapshot().override, null);
-    assert.ok(r.state().override);
-    s.clock.t += 20 * MIN;
+  } finally { await s.cleanup(); }
+});
+
+test("more time, an early end, a change of mind: what was recorded under an override still follows it", async () => {
+  const s = await setup();
+  try {
+    let r = s.make();
     await r.once();
+
+    // More time for what is on: it began when it first began, so what just ended is still covered.
+    const first = r.setOverride({ mode: "Work", kind: "prospect", minutes: 30 });
+    s.record(said("Quick hello with Maria at the stand", { id: 5070 }));   // over before the router looks again
+    const more = r.setOverride({ mode: "Work", kind: "prospect", minutes: 45 });
+    assert.deepEqual(more, { ...first, until: s.clock.t + 45 * MIN });
+    assert.deepEqual(r.state().pastOverrides, []);
+    await r.once();
+    assert.equal(r.state().items[key(5070)].why, "override from the console (prospect)");
+    assert.equal(s.docs.requests.length, 1);
+
+    // A pause, and "Resume" when the talk is over: Bee hasn't handed the conversation over yet.
+    const pausedAt = s.clock.t;
+    r.setOverride({ mode: "skip", minutes: 30 });
+    s.record(conv({ id: 5071 }));
+    assert.equal(r.setOverride({ clear: true }), null);
+    assert.equal(r.snapshot().override, null);
+    assert.deepEqual(r.state().pastOverrides.map((o) => [o.mode, o.kind, Date.parse(o.setAt), o.until]), [
+      ["Work", "prospect", Date.parse(first.setAt), pausedAt],   // the pause took its place
+      ["skip", null, pausedAt, s.clock.t],                       // ended early
+    ]);
+    await r.stop();                                              // and the router is restarted meanwhile
+    r = s.make();
+    await r.once();
+    assert.equal(r.state().items[key(5071)].skipped, "paused from the console");
+    assert.equal(s.agent.requests.length, 0);
+
+    // From one route to another: each conversation follows what was on while it was recorded.
+    r.setOverride({ mode: "Work", minutes: 30 });
+    s.record(conv({ id: 5072 }));
+    r.setOverride({ mode: "Personal", minutes: 30 });
+    s.record(conv({ id: 5073 }));
+    await r.once();
+    assert.equal(r.state().items[key(5072)].route, "Work");
+    assert.equal(r.state().items[key(5072)].why, "override from the console");
+    assert.equal(r.state().items[key(5073)].route, "Personal");
+    assert.equal(r.state().items[key(5073)].why, "override from the console");
+    assert.equal(s.docs.requests.length, 2);
+    assert.equal(s.agent.requests.length, 1);
+
+    // Asked for again after it ran out, it starts afresh: the time in between wasn't covered.
+    s.clock.t += 40 * MIN;
+    const again = r.setOverride({ mode: "Personal", minutes: 30 });
+    assert.equal(again.setAt, new Date(s.clock.t).toISOString());
+    assert.equal(r.state().pastOverrides.at(-1).until, s.clock.t - 40 * MIN + 14 * MIN);   // when it ran out, not now
+  } finally { await s.cleanup(); }
+});
+
+test("a conversation Bee hands over days late still follows the override it was recorded under", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    r.setOverride({ mode: "Work", minutes: 30 });
+    const late = s.record(conv({ id: 5080 }));
+    s.p.setWorld((w) => { w.conversations = w.conversations.filter((c) => c.id !== 5080); });   // recorded, but the device is out of reach
+    s.clock.t += 45 * MIN;
+    await r.once();
+    assert.deepEqual(r.state().items, {});
+    // It ran out: no longer on, and not forgotten.
+    assert.equal(r.snapshot().override, null);
     assert.equal(r.state().override, undefined);
+    assert.deepEqual(r.state().pastOverrides.map((o) => o.mode), ["Work"]);
+
+    s.clock.t += 3 * 86_400_000;
+    s.p.setWorld((w) => { w.conversations.push(late); });   // three days later it syncs
+    await r.once();
+    assert.equal(r.state().items[key(5080)].route, "Work");
+    assert.equal(r.state().items[key(5080)].why, "override from the console");
+    assert.equal(s.docs.requests.length, 1);
+    assert.equal(s.agent.requests.length, 0);
+
+    // Forgotten when nothing from its time is taken in any more.
+    s.clock.t += 90 * 86_400_000;
+    await r.once();
+    assert.deepEqual(r.state().pastOverrides, []);
   } finally { await s.cleanup(); }
 });
 

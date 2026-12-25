@@ -317,6 +317,11 @@ For each conversation, the first of these that applies decides:
 
 A tag or a console override beats the word minimum, so a short spoken memo gets through.
 
+A pause or a forced route decides for every conversation recorded while it was on, whenever Bee
+hands it over: one that finished a minute before you ended it, or one that syncs days later from
+a device that was out of reach. Asking for more time doesn't start it again, and a conversation
+recorded across a change follows what was set last.
+
 ```json
 "rules": {
   "minWords": 25,
@@ -584,7 +589,7 @@ again; changes to the console's own settings need a restart.
 Beside the config, unless `dataDir` says otherwise:
 
 ```
-data/state.json                      what has been handled, the console override, open problems and alerts
+data/state.json                      what has been handled, the console's overrides, open problems and alerts
 data/queue/<destination>/<key>.json  an item waiting to be delivered there
 data/failed/<destination>/<key>.json one that was set aside
 data/deliveries.jsonl                one line per delivery, retry and failure
