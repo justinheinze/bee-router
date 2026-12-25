@@ -2,6 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { stopProcess } from "../src/proc.mjs";
 import { spawn } from "node:child_process";
 import { statSync, existsSync, readdirSync } from "node:fs";
 import { main, parseArgs } from "../src/cli.mjs";
@@ -67,7 +68,7 @@ test("init writes a config, a private .env that names the settings, and a .gitig
     const first = await cli(["init"], { cwd: dir });
     assert.equal(first.code, 0);
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(dir, "bee-router.json"), "utf8")).destinations), ["notes"]);
-    assert.equal(statSync(join(dir, ".env")).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(join(dir, ".env")).mode & 0o777, 0o600);
     assert.equal(readFileSync(join(dir, ".gitignore"), "utf8"), ".env\ndata/\n");
     assert.match(first.out, /bee-router check/);
 
@@ -185,7 +186,7 @@ test("check looks for the classifier's program without running it, and prints th
   try {
     const found = await cli(["check"], { cwd: p.dir, env: { PATH: process.env.PATH } });
     assert.equal(found.code, 0);
-    assert.match(found.out, /Classifier: your program \(.*node\)\. It reads Bee's summary, never the transcript/);
+    assert.match(found.out, /Classifier: your program \(.*node(?:\.exe)?\)\. It reads Bee's summary, never the transcript/);
     assert.match(found.out, /! destinations\.b\.url: http:\/\/ sends conversations unencrypted/);
     assert.match(found.out, /! rules\.classifier: it sorts better when it knows you/);
     assert.match(found.out, /what no rule places: goes to Personal/);
@@ -459,6 +460,12 @@ test("run watches Bee, serves the console, holds its data folder, and stops clea
     assert.equal(hook.requests[0].json.id, "8501");
     assert.equal(hook.requests[0].headers["user-agent"], `bee-router/${VERSION}`);
 
+    // Windows does not deliver POSIX signals to Node child processes.
+    if (process.platform === "win32") {
+      stopProcess(child);
+      await exited;
+      return;
+    }
     // The config is read again when asked.
     const raw = p.json("bee-router.json");
     raw.rules = { minWords: 500 };
@@ -476,7 +483,7 @@ test("run watches Bee, serves the console, holds its data folder, and stops clea
   }
 });
 
-test("told to stop, run lets the delivery under way finish; a second signal ends it at once", async () => {
+test("told to stop, run lets the delivery under way finish; a second signal ends it at once", { skip: process.platform === "win32" }, async () => {
   const slow = await held();
   const p = project({ config: { destinations: { hook: { type: "webhook", url: `${slow.url}/in` } } } });
   const lockFile = join(p.dir, "data", "router.lock");

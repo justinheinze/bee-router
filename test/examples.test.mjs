@@ -49,7 +49,7 @@ for (const name of EXAMPLES) {
       // The .env it wrote has a line for each setting the example uses, and no values.
       const wanted = [...references(raw(name)).settings].sort();
       const envPath = join(dir, ".env");
-      assert.equal(statSync(envPath).mode & 0o777, 0o600);
+      if (process.platform !== "win32") assert.equal(statSync(envPath).mode & 0o777, 0o600);
       const written = parseEnvFile(readFileSync(envPath, "utf8"));
       assert.deepEqual(Object.keys(written).sort(), wanted);
       assert.ok(Object.values(written).every((v) => v === ""), "no value is filled in for you");

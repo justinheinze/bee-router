@@ -400,8 +400,8 @@ test("file: one private Markdown file per item, named by day, id and title", asy
     const path = join(dir, "archive", "Personal", "2027-03-02-5001-chat-with-acme-logistics-lead-about-edi-pricing-ne.md");
     assert.deepEqual(out, { link: path, result: null, detail: "wrote 2027-03-02-5001-chat-with-acme-logistics-lead-about-edi-pricing-ne.md" });
     assert.equal(readFileSync(path, "utf8"), env.markdown);
-    assert.equal(statSync(path).mode & 0o777, 0o600);
-    assert.equal(statSync(join(dir, "archive", "Personal")).mode & 0o777, 0o700);
+    if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(join(dir, "archive", "Personal")).mode & 0o777, 0o700);
     // Sending it again writes the same file.
     await file.deliver(d, envelope(conv({ short_summary: "Chat with Acme: logistics lead — about EDI & pricing, next steps for Q2!!", summary: "Changed." }), { route: "Personal", why: "sent again from the console" }), ctxFor(dir));
     assert.match(readFileSync(path, "utf8"), /Changed\./);
@@ -474,7 +474,7 @@ test("file: a result reported later by another destination is added to the file"
     // A later answer replaces the section; it is never added twice.
     file.annotate(d, link, [{ destination: "agent", result: "Tasks: nothing to do" }, { destination: "crm", result: "updated" }]);
     assert.equal(readFileSync(link, "utf8"), `${before.trimEnd()}\n\n## Results\n\n- **agent:** Tasks: nothing to do\n- **crm:** updated\n`);
-    assert.equal(statSync(link).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(link).mode & 0o777, 0o600);
     assert.equal(file.annotate(d, join(dir, "gone.md"), [{ destination: "a", result: "x" }]), false);
     assert.equal(file.annotate(d, link, []), false);
     assert.equal(file.annotate({ ...d, format: "json" }, link, [{ destination: "a", result: "x" }]), false);

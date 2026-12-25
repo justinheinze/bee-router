@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ROOT } from "./helpers.mjs";
 
 /** README.md and every recipe, as paths from the project's folder. */
-export const DOCS = ["README.md", ...readdirSync(join(ROOT, "recipes")).filter((f) => f.endsWith(".md")).sort().map((f) => join("recipes", f))];
+export const DOCS = ["README.md", ...readdirSync(join(ROOT, "recipes")).filter((f) => f.endsWith(".md")).sort().map((f) => `recipes/${f}`)];
 
 export const read = (doc) => readFileSync(join(ROOT, doc), "utf8");
 

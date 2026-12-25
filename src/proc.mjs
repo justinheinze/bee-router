@@ -1,10 +1,10 @@
 // Running other programs: the Bee CLI, a classifier, a command destination.
 // Always an argument list, never a shell, so text from a conversation can't become a command.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, existsSync, accessSync, statSync, constants } from "node:fs";
 import { homedir } from "node:os";
-import { join, sep, delimiter } from "node:path";
+import { join, sep, delimiter, resolve, normalize } from "node:path";
 
 export class ProcessError extends Error {
   constructor(message, { code = null, stdout = "", stderr = "", timedOut = false, notFound = false } = {}) {
@@ -17,7 +17,7 @@ export class ProcessError extends Error {
 /** A path is named by its last part; a long argument is cut. */
 const shortName = (s) => {
   const v = String(s);
-  const name = v.includes("/") ? v.split("/").filter(Boolean).at(-1) ?? v : v;
+  const name = /[\\/]/.test(v) ? v.split(/[\\/]/).filter(Boolean).at(-1) ?? v : v;
   return name.length > 40 ? `${name.slice(0, 39)}…` : name;
 };
 
@@ -29,7 +29,7 @@ export function run(cmd, args = [], { input = "", timeoutMs = 180_000, env, cwd 
   return new Promise((resolve, reject) => {
     let p;
     try {
-      p = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], env: env ? { ...process.env, ...env } : process.env, cwd });
+      p = spawn(cmd, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: env ? { ...process.env, ...env } : process.env, cwd });
     } catch (e) {
       reject(new ProcessError(`couldn't start ${cmd}: ${e.message}`));
       return;
@@ -40,7 +40,7 @@ export function run(cmd, args = [], { input = "", timeoutMs = 180_000, env, cwd 
     // it started as well (the Bee CLI is a launcher in front of the real program), which is left
     // holding that output and may be the very thing that hangs.
     const timer = setTimeout(() => {
-      try { p.kill("SIGKILL"); } catch {}
+      stopProcess(p);
       for (const io of [p.stdin, p.stdout, p.stderr]) io?.destroy();
       done(reject, new ProcessError(`${shortName(cmd)} took longer than ${Math.round(timeoutMs / 1000)} seconds`, { stdout: out, stderr: err, timedOut: true }));
     }, timeoutMs);
@@ -62,8 +62,18 @@ export function run(cmd, args = [], { input = "", timeoutMs = 180_000, env, cwd 
   });
 }
 
+/** On Windows the launcher may still be waiting for a child that owns the pipes. */
+export function stopProcess(p) {
+  if (!p?.pid || p.exitCode !== null || p.signalCode !== null) return;
+  if (process.platform === "win32") {
+    const taskkill = join(process.env.SystemRoot, "System32", "taskkill.exe");
+    if (spawnSync(taskkill, ["/pid", String(p.pid), "/t", "/f"], { windowsHide: true, timeout: 5000 }).status === 0) return;
+  }
+  try { p.kill("SIGKILL"); } catch {}
+}
+
 /** "~/x" → "/home/me/x" */
-export const expandHome = (p) => (typeof p === "string" && (p === "~" || p.startsWith("~/")) ? join(homedir(), p.slice(1)) : p);
+export const expandHome = (p) => (typeof p === "string" && (p === "~" || p.startsWith("~/") || (sep === "\\" && p.startsWith("~\\"))) ? join(homedir(), p.slice(1)) : p);
 
 /**
  * A path with "{latest}" in it picks the newest version folder: ~/tools/bridge/{latest}/index.js
@@ -72,7 +82,7 @@ export const expandHome = (p) => (typeof p === "string" && (p === "~" || p.start
 export function resolveLatest(path) {
   const p = expandHome(path);
   if (typeof p !== "string" || !p.includes("{latest}")) return p;
-  const parts = p.split(sep);
+  const parts = normalize(p).split(sep);
   const i = parts.indexOf("{latest}");
   if (i < 0) throw new Error(`${path}: {latest} has to be a whole folder name`);
   const dir = parts.slice(0, i).join(sep) || sep;
@@ -92,12 +102,13 @@ export function resolveLatest(path) {
 /** Where a program is, or null: looked up on the PATH unless it is written as a path. */
 export function findProgram(cmd, { pathEnv = process.env.PATH ?? "", cwd = process.cwd() } = {}) {
   const runnable = (p) => { try { accessSync(p, constants.X_OK); return statSync(p).isFile(); } catch { return false; } };
-  if (cmd.includes("/")) {
-    const p = cmd.startsWith("/") ? cmd : join(cwd, cmd);
-    return runnable(p) ? p : null;
-  }
-  for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
-    if (runnable(join(dir, cmd))) return join(dir, cmd);
+  const names = process.platform === "win32" && !/\.exe$/i.test(cmd) ? [cmd + ".exe", cmd] : [cmd];
+  const dirs = cmd.includes("/") || cmd.includes(sep) ? [cwd] : pathEnv.split(delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    for (const name of names) {
+      const path = resolve(cwd, dir, name);
+      if (runnable(path)) return path;
+    }
   }
   return null;
 }

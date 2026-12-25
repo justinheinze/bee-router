@@ -32,7 +32,7 @@ export class McpClient {
 
   async open(timeoutMs = 30_000) {
     this.p = spawn(this.cmd, this.args, {
-      stdio: ["pipe", "pipe", "pipe"], cwd: this.cwd, env: this.env ? { ...process.env, ...this.env } : process.env,
+      windowsHide: true, stdio: ["pipe", "pipe", "pipe"], cwd: this.cwd, env: this.env ? { ...process.env, ...this.env } : process.env,
     });
     const failAll = (message, extra = {}) => {
       this.closed = true;

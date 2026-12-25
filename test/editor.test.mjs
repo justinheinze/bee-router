@@ -55,7 +55,7 @@ test("config access requires the owner key, console header and a permitted origi
   await request(read, 401, owner.replace("owner.", "writer."));
   await request(read, 403, owner, { Origin: "https://other.example" });
   await request(read, 403, owner, { "X-Bee-Console": "0" });
-  assert.equal(statSync(join(p.dir, "data/router.lock")).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal(statSync(join(p.dir, "data/router.lock")).mode & 0o777, 0o600);
   for (const path of ["/", "/api/config", "/api/status"]) {
     const text = await (await fetch(url + path)).text();
     for (const secret of [owner, p.json("data/router.lock").editor.key, "private-setting-123", "docs.example.com/hook"]) assert.ok(!text.includes(secret));
@@ -88,7 +88,7 @@ test("full editor validates, requires the exact preview, refreshes routes and ca
   const saved = await request(apply);
   await request(apply, 409);
   assert.deepEqual(p.json("data/config.previous.json"), loaded.raw);
-  for (const file of ["bee-router.json", "data/config.previous.json"]) assert.equal(statSync(join(p.dir, file)).mode & 0o777, 0o600);
+  if (process.platform !== "win32") for (const file of ["bee-router.json", "data/config.previous.json"]) assert.equal(statSync(join(p.dir, file)).mode & 0o777, 0o600);
   assert.equal(router.snapshot().routes.find(r => r.name === "Notes").ready, false);
   const restore = await request({ action: "restore", base: saved.version });
   assert.deepEqual(restore.config, loaded.raw);

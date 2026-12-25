@@ -66,8 +66,8 @@ test("the first run starts from now: what Bee already has is left alone, unless 
     assert.equal(r.state().since, T0);
     assert.deepEqual(r.state().items, {});
     assert.equal(s.agent.requests.length, 0);
-    assert.equal(statSync(join(s.p.dir, "data", "state.json")).mode & 0o777, 0o600);
-    assert.equal(statSync(join(s.p.dir, "data")).mode & 0o777, 0o700);
+    if (process.platform !== "win32") assert.equal(statSync(join(s.p.dir, "data", "state.json")).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(join(s.p.dir, "data")).mode & 0o777, 0o700);
     // A second router on the same data keeps the same starting point.
     s.clock.t += 5 * MIN;
     const again = s.make();
@@ -164,7 +164,7 @@ test("a finished conversation goes to every destination of its route, once", asy
     const day = new Date(c.start_time).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
     const file = join(s.p.dir, "archive", "Personal", `${day}-5001-chat-with-acme-logistics-lead-about-edi.md`);
     assert.match(readFileSync(file, "utf8"), /^# Chat with Acme logistics lead about EDI\n\n- \*\*Conversation ID:\*\* 5001\n/);
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.equal(s.docs.requests.length, 0);
 
     const item = r.state().items[key(5001)];

@@ -12,7 +12,9 @@
 
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { run, commandLine, ProcessError } from "./proc.mjs";
+import { existsSync } from "node:fs";
+import { join, isAbsolute } from "node:path";
+import { run, commandLine, ProcessError, stopProcess } from "./proc.mjs";
 
 /** Node's own warnings, which come before anything a program run by Node says for itself. */
 const NODE_WARNING = /^\(node:\d+\) |^\(Use `node --trace-/;
@@ -46,6 +48,28 @@ function refusal(what, e) {
 
 const isJson = (line) => { try { JSON.parse(line); return true; } catch { return false; } };
 
+// npm creates a bee.cmd shim on Windows. Launch the native binary directly, so
+// neither arguments nor transcript text need to pass through a command shell.
+export function windowsBee(pathEnv, arch = process.arch) {
+  for (const dir of pathEnv.split(";")) {
+    if (!isAbsolute(dir)) continue;
+    const direct = join(dir, "bee.exe");
+    if (existsSync(direct)) return direct;
+    const binary = join(dir, "node_modules", "@beeai", "cli", "dist", "platforms", `windows-${arch}`, "bee.exe");
+    if (existsSync(binary)) return binary;
+  }
+  return null;
+}
+
+function beeCommand(value) {
+  const line = commandLine(value);
+  if (process.platform === "win32" && line.cmd === "bee") {
+    line.cmd = process.env.BEE_CLI_BINARY || windowsBee(process.env.PATH ?? "");
+    if (!line.cmd) throw new Error("Can't find bee.exe. Run npm.cmd install -g @beeai/cli or set bee.command to the path of bee.exe.");
+  }
+  return line;
+}
+
 /**
  * getCommand: how the CLI is run, read each time ("bee", or ["node", "/path/to/bee.js"]).
  * aliveMs: how long a stream has to go on after a line that isn't an event, for that line to count.
@@ -54,7 +78,7 @@ export function createBee(getCommand = () => "bee", { runner = run, cwd = undefi
   return {
     /** Runs `bee <args> --json` and returns the parsed answer. */
     async json(...args) {
-      const { cmd, args: base } = commandLine(getCommand());
+      const { cmd, args: base } = beeCommand(getCommand());
       const what = `bee ${args.slice(0, 2).join(" ")}`;
       let out;
       try { out = await runner(cmd, [...base, ...args.map(String), "--json"], { timeoutMs: 60_000, cwd }); }
@@ -72,13 +96,14 @@ export function createBee(getCommand = () => "bee", { runner = run, cwd = undefi
      * Returns { kill() }, which stops the CLI and what it started.
      */
     stream(types, { onLine, onStderr, onError, onClose } = {}) {
-      const { cmd, args } = commandLine(getCommand());
+      const { cmd, args } = beeCommand(getCommand());
       // In a process group of its own, so that the launcher and the program it starts are stopped together.
       const grouped = process.platform !== "win32";
-      const p = spawn(cmd, [...args, "stream", "--types", types.join(","), "--json"], { stdio: ["ignore", "pipe", "pipe"], cwd, detached: grouped });
+      const p = spawn(cmd, [...args, "stream", "--types", types.join(","), "--json"], { stdio: ["ignore", "pipe", "pipe"], cwd, detached: grouped, windowsHide: true });
       let over = false, held = null;
       const kill = () => {
         if (over) return;
+        if (!grouped) return stopProcess(p);
         try { if (grouped && p.pid) { process.kill(-p.pid, "SIGTERM"); return; } } catch {}
         try { p.kill(); } catch {}
       };
