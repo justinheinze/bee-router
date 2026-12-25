@@ -7,7 +7,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createBee, isLoginError, isGone, firstLine } from "../src/bee.mjs";
+import { createBee, windowsBee, isLoginError, isGone, firstLine } from "../src/bee.mjs";
 import { run, ProcessError } from "../src/proc.mjs";
 import { project, until, sleep, FAKE_BEE, FIX, readFileSync, join } from "../test-support/helpers.mjs";
 
@@ -211,4 +211,20 @@ test("a command that runs too long is reported when the time is up, though what 
     for (const pid of pidsOf(p, "me")) { try { process.kill(pid, "SIGKILL"); } catch {} }
     p.cleanup();
   }
+});
+
+test("Windows uses the native npm executable, skipping the command wrapper", async () => {
+  const p = account();
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  try {
+    const prefix = join(p.dir, "Program Files");
+    const pkg = join(prefix, "node_modules", "@beeai", "cli", "dist", "platforms", "windows-x64");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(prefix, "bee.cmd"), "");
+    assert.equal(windowsBee(prefix, "x64"), null);
+    writeFileSync(join(pkg, "bee.exe"), "");
+    assert.equal(windowsBee(`missing;${prefix}`, "x64"), join(pkg, "bee.exe"));
+    writeFileSync(join(prefix, "bee.exe"), "");
+    assert.equal(windowsBee(prefix), join(prefix, "bee.exe"));
+  } finally { p.cleanup(); }
 });

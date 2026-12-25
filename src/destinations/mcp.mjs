@@ -83,7 +83,14 @@ export class McpClient {
     return m.result?.tools ?? [];
   }
 
-  close() { this.closed = true; try { this.p?.stdin.end(); this.p?.kill(); } catch {} }
+  async close() {
+    this.closed = true;
+    const p = this.p;
+    if (!p?.pid || p.exitCode !== null || p.signalCode !== null) return;
+    // The working directory stays locked on Windows until the process exits.
+    const exited = new Promise(resolve => p.once("exit", resolve));
+    try { p.stdin.end(); if (p.kill()) await exited; } catch {}
+  }
 }
 
 function client(d, ctx) {
@@ -107,7 +114,7 @@ async function withClient(d, ctx, fn) {
     // The server not starting is a setup problem: wait. A tool that says no counts as an attempt.
     throw new DeliveryError(`${d.name}: ${message}`, { transient: Boolean(e.unavailable) });
   } finally {
-    c.close();
+    await c.close();
   }
 }
 

@@ -21,7 +21,7 @@ async function setup(t) {
   const url = `http://127.0.0.1:${port}`;
   const clients = [];
   t.after(async () => {
-    for (const c of clients) c.close();
+    for (const c of clients) await c.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await router.stop();

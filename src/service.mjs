@@ -1,12 +1,14 @@
 // Running the router in the background and at login: a systemd user unit on Linux, a launchd
-// agent on macOS. `service print` shows the file without touching anything.
+// agent on macOS, or a Windows logon task. `service print` shows the file without touching anything.
 
 import { existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
 import { homedir, platform, userInfo } from "node:os";
-import { join, dirname } from "node:path";
+import { posix } from "node:path";
+import { windowsTask, manageTask } from "./windows-service.mjs";
 import { fileURLToPath } from "node:url";
 import { run } from "./proc.mjs";
 
+const { join, dirname } = posix;
 const BIN = fileURLToPath(new URL("../bin/bee-router.mjs", import.meta.url));
 
 /**
@@ -33,14 +35,15 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 /**
  * The service file for this machine: { kind, path, content, logs }.
- * configPath and dataDir are absolute. os is "linux" or "darwin".
+ * configPath and dataDir are absolute. os is "linux", "darwin" or "win32".
  */
-export function serviceFile({ name = "bee-router", configPath, dataDir, node = nodePath(), bin = BIN, pathEnv = process.env.PATH ?? "", os = platform(), home = homedir(), exists = existsSync } = {}) {
+export function serviceFile({ name = "bee-router", configPath, dataDir, node = nodePath(), bin = BIN, pathEnv = process.env.PATH ?? "", os = platform(), home = homedir(), exists = existsSync, sid } = {}) {
   if (!NAME.test(name)) throw new Error(`"${name}" can't be a service's name: use letters, digits, "-", "_" and "."`);
   const dir = dirname(configPath);
   for (const v of [configPath, dataDir, node, bin]) {
     if (/[\r\n]/.test(String(v ?? ""))) throw new Error("A path with a line break in it can't go in a service file.");
   }
+  if (os === "win32") return windowsTask({ name, configPath, node, bin, sid });
   // A service starts with a bare PATH, so it is given the one it was installed from (the folders
   // that exist), with Node's own folder first: `bee` and `claude` installed beside it are found.
   const path = [...new Set([dirname(node), ...pathEnv.split(":").filter((d) => d.startsWith("/") && exists(d)), "/usr/local/bin", "/usr/bin", "/bin"])].join(":");
@@ -116,6 +119,12 @@ const domain = () => `gui/${userInfo().uid}`;
 /** Writes the service file and, unless start is false, starts it now and at every login. */
 export async function installService(options, { start = true } = {}) {
   const f = serviceFile(options);
+  if (f.kind === "task") {
+    await manageTask(f, start ? "start" : "install");
+    const steps = [`registered ${f.path} in Task Scheduler for this account at sign-in`];
+    if (start) steps.push("asked Task Scheduler to start it now");
+    return { ...f, steps, started: start };
+  }
   mkdirSync(dirname(f.path), { recursive: true });
   if (f.kind === "launchd") mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
   writeFileSync(f.path, f.content, { mode: 0o644 });
@@ -142,6 +151,10 @@ export async function installService(options, { start = true } = {}) {
 
 export async function uninstallService(options) {
   const f = serviceFile(options);
+  if (f.kind === "task") {
+    await manageTask(f, "uninstall");
+    return { ...f, steps: [`removed ${f.path} from Task Scheduler`] };
+  }
   const steps = [];
   if (f.kind === "systemd") {
     await quiet("systemctl", ["--user", "disable", "--now", `${f.name}.service`]);
@@ -158,6 +171,10 @@ export async function uninstallService(options) {
 /** { installed, running } */
 export async function serviceStatus(options) {
   const f = serviceFile(options);
+  if (f.kind === "task") {
+    const state = await manageTask(f, "status");
+    return { ...f, installed: state !== "absent", running: state === "running" };
+  }
   const installed = existsSync(f.path);
   if (!installed) return { ...f, installed, running: false };
   const r = f.kind === "systemd"

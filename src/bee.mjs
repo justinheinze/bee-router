@@ -78,7 +78,7 @@ export function createBee(getCommand = () => "bee", { runner = run, cwd = undefi
   return {
     /** Runs `bee <args> --json` and returns the parsed answer. */
     async json(...args) {
-      const { cmd, args: base } = beeCommand(getCommand());
+      const { cmd, args: base } = runner === run ? beeCommand(getCommand()) : commandLine(getCommand());
       const what = `bee ${args.slice(0, 2).join(" ")}`;
       let out;
       try { out = await runner(cmd, [...base, ...args.map(String), "--json"], { timeoutMs: 60_000, cwd }); }
@@ -96,7 +96,13 @@ export function createBee(getCommand = () => "bee", { runner = run, cwd = undefi
      * Returns { kill() }, which stops the CLI and what it started.
      */
     stream(types, { onLine, onStderr, onError, onClose } = {}) {
-      const { cmd, args } = beeCommand(getCommand());
+      let line;
+      try { line = beeCommand(getCommand()); }
+      catch (e) {
+        queueMicrotask(() => onError?.(e));
+        return { kill() {} };
+      }
+      const { cmd, args } = line;
       // In a process group of its own, so that the launcher and the program it starts are stopped together.
       const grouped = process.platform !== "win32";
       const p = spawn(cmd, [...args, "stream", "--types", types.join(","), "--json"], { stdio: ["ignore", "pipe", "pipe"], cwd, detached: grouped, windowsHide: true });

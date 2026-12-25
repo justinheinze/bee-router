@@ -1512,7 +1512,7 @@ test("trying a conversation out: where it would go and what would be sent, with 
     const personal = await r.plan({ conversation: conv({ id: 5111 }) });
     assert.deepEqual(personal.deliveries.map((d) => d.destination), ["agent", "archive"]);
     assert.match(personal.deliveries[0].request.headers["x-webhook-signature-v2"], /^[0-9a-f]{64}$/);
-    assert.match(personal.deliveries[1].request.path, /archive\/Personal\/.*-5111-chat-with-acme-logistics-lead-about-edi\.md$/);
+    assert.match(personal.deliveries[1].request.path, /archive[\\/]Personal[\\/].*-5111-chat-with-acme-logistics-lead-about-edi\.md$/);
     assert.deepEqual(await r.plan({ conversation: said("Too short", { id: 5112 }) }), { key: "conversation-5112", type: "conversation", skip: "only 2 words", words: 2 });
     assert.deepEqual(await r.plan({ type: "todo", item: { id: 3, text: "x" } }), { key: "todo-3", type: "todo", skip: "no route takes todos" });
     await assert.rejects(r.plan({ conversation: {} }), /it has no id/);

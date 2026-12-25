@@ -12,9 +12,9 @@ test("where the config is looked for", () => {
   try {
     assert.equal(locateConfig({ flag: "my.json", env: {}, cwd: dir }), join(dir, "my.json"));
     assert.equal(locateConfig({ flag: "~/x/my.json", env: {}, cwd: dir }), join(homedir(), "x", "my.json"));
-    assert.equal(locateConfig({ env: { BEE_ROUTER_CONFIG: "/etc/bee.json" }, cwd: dir }), "/etc/bee.json");
+    assert.equal(locateConfig({ env: { BEE_ROUTER_CONFIG: join(dir, "etc", "bee.json") }, cwd: dir }), join(dir, "etc", "bee.json"));
     assert.equal(locateConfig({ env: {}, cwd: dir }), join(homedir(), ".config", "bee-router", "config.json"));
-    assert.equal(locateConfig({ env: { XDG_CONFIG_HOME: "/xdg" }, cwd: dir }), "/xdg/bee-router/config.json");
+    assert.equal(locateConfig({ env: { XDG_CONFIG_HOME: join(dir, "xdg") }, cwd: dir }), join(dir, "xdg", "bee-router", "config.json"));
     writeFileSync(join(dir, "bee-router.json"), "{}");
     assert.equal(locateConfig({ env: {}, cwd: dir }), join(dir, "bee-router.json"));
   } finally { rmSync(dir, { recursive: true, force: true }); }

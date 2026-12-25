@@ -58,7 +58,7 @@ test("a service can have another name, and other systems are told how to start i
   assert.equal(serviceFile({ ...base, os: "linux", name: "bee-router-work" }).path, "/home/sam/.config/systemd/user/bee-router-work.service");
   assert.throws(() => serviceFile({ ...base, os: "linux", name: "../evil" }), /can't be a service's name/);
   assert.throws(() => serviceFile({ ...base, os: "linux", name: "a b" }), /can't be a service's name/);
-  assert.throws(() => serviceFile({ ...base, os: "win32" }), /no service installer for win32.*\/usr\/bin\/node \/opt\/bee-router\/bin\/bee-router\.mjs run --config/);
+  assert.throws(() => serviceFile({ ...base, os: "freebsd" }), /no service installer for freebsd.*\/usr\/bin\/node \/opt\/bee-router\/bin\/bee-router\.mjs run --config/);
 });
 
 test("a version manager's stable path is preferred to the versioned one behind it", () => {
@@ -71,4 +71,18 @@ test("a version manager's stable path is preferred to the versioned one behind i
   // The stable path isn't there: keep what is running now.
   assert.equal(nodePath("/home/sam/.local/share/mise/installs/node/26.14.0/bin/node", "/home/sam", none), "/home/sam/.local/share/mise/installs/node/26.14.0/bin/node");
   assert.equal(nodePath("/usr/bin/node", "/home/sam", all), "/usr/bin/node");
+});
+
+test("a Windows task runs only for this account with literal paths and no time limit", () => {
+  const task = serviceFile({
+    os: "win32", sid: "S-1-5-21-1234", name: "notes",
+    configPath: "C:\\Sam's notes & files\\bee-router.json", node: "C:\\Program Files\\node.exe",
+    bin: "C:\\tools\\bee-router.mjs",
+  });
+  assert.equal(task.path, "Worker Bee - notes - S-1-5-21-1234");
+  assert.equal(task.content.match(/<UserId>S-1-5-21-1234<\/UserId>/g).length, 2);
+  assert.ok(task.content.includes("<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>"));
+  assert.ok(task.content.includes("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+  assert.ok(task.content.includes("run --config 'C:\\Sam''s notes &amp; files\\bee-router.json'"));
+  assert.ok(task.content.includes("<WorkingDirectory>C:\\Sam's notes &amp; files</WorkingDirectory>"));
 });

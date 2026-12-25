@@ -17,5 +17,18 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Install the Windows package and exercise Task Scheduler
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:npm_config_prefix = Join-Path $env:RUNNER_TEMP 'Worker Bee npm'
+          $env:Path = "$env:npm_config_prefix;$env:Path"
+          $package = npm.cmd pack --silent --pack-destination $env:RUNNER_TEMP
+          npm.cmd install -g (Join-Path $env:RUNNER_TEMP $package) @beeai/cli@0.9.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          bee-router.cmd version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node test-support/windows-smoke.mjs
       - run: npm test
+        if: success() || failure()
       - run: npm run docs

@@ -251,7 +251,7 @@ test("test shows what would be sent, with secrets hidden; --deliver sends it onc
     // By hand: the rules aren't asked.
     const forced = await cli(["test", "--sample", "--route", "Personal", "--kind", "memo"], { cwd: p.dir });
     assert.match(forced.out, /^conversation-9001 → Personal \(memo\) {3}because: sent by hand as memo/);
-    assert.match(forced.out, /file: .*home\/2027-02-07-9001-booth-chat-with-northwind-logistics-about-a-dispat\.md/);
+    assert.match(forced.out, /file: .*home[\\/]2027-02-07-9001-booth-chat-with-northwind-logistics-about-a-dispat\.md/);
     assert.match(forced.out, /- \*\*Type:\*\* Quick voice memo/);
     assert.equal((await cli(["test", "--sample", "--route", "Nowhere"], { cwd: p.dir })).code, 1);
 
@@ -282,7 +282,7 @@ test("test shows what would be sent, with secrets hidden; --deliver sends it onc
     // The other things Bee has.
     const todo = await cli(["test", "--sample", "todo"], { cwd: p.dir });
     assert.match(todo.out, /^todo-101 → Everything {3}because: every todo/);
-    assert.match(todo.out, /file: .*home\/2027-02-07-101-send-dana-ruiz-pricing-for-forty-seats-by-friday\.md/);
+    assert.match(todo.out, /file: .*home[\\/]2027-02-07-101-send-dana-ruiz-pricing-for-forty-seats-by-friday\.md/);
     for (const type of ["journal", "daily", "fact"]) assert.equal((await cli(["test", "--sample", type], { cwd: p.dir })).code, 0, type);
 
     // A file of your own, as `bee conversations get <id> --json` prints it.
@@ -418,9 +418,10 @@ test("service print shows the file for this machine and changes nothing", async 
   const p = project({ config: filesOnly() });
   try {
     const r = await cli(["service", "print", "--name", "bee-router-test"], { cwd: p.dir, env: { PATH: "/usr/bin:/bin" } });
-    if (!["linux", "darwin"].includes(process.platform)) { assert.equal(r.code, 1); return; }
+    if (!["linux", "darwin", "win32"].includes(process.platform)) { assert.equal(r.code, 1); return; }
     assert.equal(r.code, 0);
-    assert.match(r.out, /^# .*bee-router-test\.(service|plist)\n/);
+    if (process.platform === "win32") assert.match(r.out, /^# Worker Bee - bee-router-test - S-1-/);
+    else assert.match(r.out, /^# .*bee-router-test\.(service|plist)\n/);
     assert.ok(r.out.includes(p.configPath));
     assert.ok(r.out.includes(BIN));
     assert.equal((await cli(["service", "dance"], { cwd: p.dir })).code, 2);
