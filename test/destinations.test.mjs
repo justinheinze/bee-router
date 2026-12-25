@@ -603,8 +603,10 @@ test("hermes: the body its route prompt fills in, signed the way Hermes checks",
     const out = await adapterFor("hermes").deliver(d, env, ctxFor(dir));
     assert.deepEqual(out, { link: null, result: null, detail: "Hermes accepted it", follow: false });
     // With Hermes's database in reach, the run it started is followed up; "results": false turns that off.
+    // A Node that can't read the database (before 22.13) promises no result: nothing would ever fill it in.
+    const readable = await import("node:sqlite").then(() => true, () => false);
     writeFileSync(join(dir, "hermes.db"), "");
-    assert.equal((await adapterFor("hermes").deliver({ ...d, stateDb: "hermes.db" }, env, ctxFor(dir))).follow, true);
+    assert.equal((await adapterFor("hermes").deliver({ ...d, stateDb: "hermes.db" }, env, ctxFor(dir))).follow, readable);
     assert.equal((await adapterFor("hermes").deliver({ ...d, stateDb: "hermes.db", results: false }, env, ctxFor(dir))).follow, false);
     const [req] = rx.requests;
     assert.equal(req.url, "/webhooks/bee");

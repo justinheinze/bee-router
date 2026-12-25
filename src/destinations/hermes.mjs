@@ -82,6 +82,11 @@ export function inspectHermesSession({ session, reply, deliveredAtMs, nowMs = Da
 /** Hermes's session database. A relative path starts at the config's folder. */
 const dbPath = (d, ctx) => resolve(ctx?.configDir ?? ".", expandHome(d.stateDb ?? "~/.hermes/state.db"));
 
+// Hermes's database is read with Node's own SQLite, which Node has from 22.13 on. On an older
+// Node nothing is promised that couldn't be read: the delivery is done, with no result to wait for.
+let sqliteModule;
+const loadSqlite = () => (sqliteModule ??= import("node:sqlite").catch(() => null));
+
 export default {
   type: "hermes",
 
@@ -128,7 +133,7 @@ export default {
     }
     if (status === "ignored") return { link: null, result: `Hermes's ${out.json.reason} skipped it`, detail: "Hermes ignored it", follow: false };
     if (status === "duplicate") return { link: null, result: null, detail: "Hermes had it already", follow: false };
-    const follow = env.type === "conversation" && d.results !== false && existsSync(dbPath(d, ctx));
+    const follow = env.type === "conversation" && d.results !== false && existsSync(dbPath(d, ctx)) && Boolean(await loadSqlite());
     return { link: null, result: null, detail: `Hermes ${status ?? "accepted"} it`, follow };
   },
 
@@ -154,8 +159,8 @@ export default {
   async probe(d, delivery, ctx) {
     const path = dbPath(d, ctx);
     if (d.results === false || !existsSync(path)) return null;
-    let sqlite;
-    try { sqlite = await import("node:sqlite"); } catch { return null; }   // Node before 22.13 has no node:sqlite without a flag
+    const sqlite = await loadSqlite();
+    if (!sqlite) return null;
     const deliveredAtMs = Date.parse(delivery.deliveredAt);
     const db = new sqlite.DatabaseSync(path, { readOnly: true });
     try {
