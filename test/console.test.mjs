@@ -206,7 +206,7 @@ test("nothing the console serves holds a secret or a destination's address", asy
     assert.ok(!served.includes("Bearer"));
 
     const config = (await call(s.port, { path: "/api/config" })).json;
-    assert.deepEqual(Object.keys(config).sort(), ["about", "bee", "kinds", "routes", "rules"]);
+    assert.deepEqual(Object.keys(config).sort(), ["about", "bee", "fileChanged", "kinds", "routes", "rules", "version"]);
     assert.deepEqual(config.routes, ["Work", "Personal"]);
     assert.ok(!("destinations" in config) && !("alerts" in config) && !("console" in config));
     assert.deepEqual(Object.keys(config.bee).sort(), ["finalizeGraceSeconds", "pollSeconds"], "not the Bee command");
@@ -264,6 +264,52 @@ test("the rules can be changed from the page, and only the rules", async () => {
     assert.equal(bad.status, 400);
     assert.match(bad.json.error, /"Nowhere" isn't one of your routes \(Work, Personal\)/);
     assert.deepEqual(s.p.json("bee-router.json"), after, "a change that can't work isn't saved");
+  } finally { await s.cleanup(); }
+});
+
+test("two pages changing the settings: the one that was behind is told so and given them as they are, and nothing of the other's is undone", async () => {
+  const s = await setup();
+  try {
+    const first = (await call(s.port, { path: "/api/config" })).json;
+    assert.equal(first.fileChanged, false);
+    // One page saves.
+    const one = await write(s.port, "/api/config", { base: first.version, rules: { minWords: 10 } }, { method: "PUT" });
+    assert.equal(one.status, 200);
+    assert.notEqual(one.json.version, first.version);
+    assert.equal((await call(s.port, { path: "/api/config" })).json.version, one.json.version);
+
+    // The other, which read the settings before that, saves something else.
+    const two = await write(s.port, "/api/config", { base: first.version, about: "Sells freight software." }, { method: "PUT" });
+    assert.equal(two.status, 409);
+    assert.match(two.json.error, /changed somewhere else since this page read them/);
+    assert.deepEqual(two.json.config, one.json, "the settings as they are now, to make the change to");
+    assert.notEqual(s.p.json("bee-router.json").about, "Sells freight software.");
+    for (const secret of Object.values(ENV)) assert.ok(!two.text.includes(secret));
+    assert.ok(!two.text.includes("/exec") && !two.text.includes("Bearer"));
+
+    const again = await write(s.port, "/api/config", { base: two.json.config.version, about: "Sells freight software." }, { method: "PUT" });
+    assert.equal(again.status, 200);
+    const file = s.p.json("bee-router.json");
+    assert.equal(file.about, "Sells freight software.");
+    assert.equal(file.rules.minWords, 10, "and the first page's change is still there");
+    assert.ok(!("base" in file) && !("version" in file) && !("fileChanged" in file));
+
+    // The config file edited by hand: the page is told, and nothing it saves goes over the edit.
+    file.rules.minWords = 40;
+    writeFileSync(s.p.configPath, JSON.stringify(file, null, 2));
+    assert.equal((await call(s.port, { path: "/api/config" })).json.fileChanged, true);
+    const over = await write(s.port, "/api/config", { base: again.json.version, about: "Something else." }, { method: "PUT" });
+    assert.equal(over.status, 409);
+    assert.equal(over.json.fileChanged, true);
+    assert.ok(!("config" in over.json));
+    assert.match(over.json.error, /changed by hand since the router read it/);
+    assert.deepEqual(s.p.json("bee-router.json"), file);
+    s.router.reload();
+    const read = (await call(s.port, { path: "/api/config" })).json;
+    assert.equal(read.fileChanged, false);
+    assert.equal(read.rules.minWords, 40);
+    assert.equal((await write(s.port, "/api/config", { base: read.version, about: "Something else." }, { method: "PUT" })).status, 200);
+    assert.equal(s.p.json("bee-router.json").rules.minWords, 40);
   } finally { await s.cleanup(); }
 });
 

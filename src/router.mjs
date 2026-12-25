@@ -10,6 +10,7 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, appendFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { VERSION } from "./version.mjs";
 import { loadConfig, writeJson, editableView, applyPatch } from "./config.mjs";
 import { createBee, isLoginError } from "./bee.mjs";
@@ -820,15 +821,47 @@ export function createRouter(loaded, {
     }));
   }
 
+  /** True when the config file no longer says what the router read from it or last wrote to it: it was edited by hand. */
+  function fileChanged() {
+    try { return JSON.stringify(JSON.parse(readFileSync(configPath, "utf8"))) !== JSON.stringify(raw); }
+    catch { return true; }   // gone, or half written
+  }
+
+  /**
+   * What the console may see of the config. `version` names these settings: the same settings
+   * always have the same one, so a page can say which ones its change was made to.
+   */
+  function configView() {
+    const view = editableView(cfg);
+    return { ...view, version: createHash("sha256").update(JSON.stringify(view)).digest("hex").slice(0, 16), fileChanged: fileChanged() };
+  }
+
+  /**
+   * Saves a change from the console: { ...the part to change, base }. `base` is the version the
+   * change was made to. If the settings have changed since (another tab, another device), nothing
+   * is saved and the error carries them as they are now, for the change to be made to those
+   * instead. Without `base` the change is saved whatever happened in between.
+   *
+   * The file is written whole from what the router holds, so a file that was edited by hand and
+   * not read again is never saved over: that would undo the edit without a word.
+   */
   function updateConfig(patch) {
-    const next = applyPatch(raw, patch);
+    const isChange = patch != null && typeof patch === "object" && !Array.isArray(patch);
+    if (isChange && fileChanged()) {
+      throw Object.assign(new Error("The config file was changed by hand since the router read it. Restart the router, or reload it, so that it reads the file. Then save again: saving now would undo that change."), { conflict: true, fileChanged: true });
+    }
+    if (isChange && patch.base != null) {
+      const current = configView();
+      if (patch.base !== current.version) throw Object.assign(new Error("The settings were changed somewhere else since this page read them."), { conflict: true, config: current });
+    }
+    const next = applyPatch(raw, patch);   // takes only the settings the console may change: not `base`
     writeJson(configPath, next.raw);
     const before = streamTypes().join(",");
     ({ raw, cfg } = next);
     log("settings saved from the console");
     refreshDestinations();
     if (streamTypes().join(",") !== before) restartStream();
-    return editableView(cfg);
+    return configView();
   }
 
   /** Reads the config file and its .env again (after an edit by hand). */
@@ -1427,7 +1460,7 @@ export function createRouter(loaded, {
   return {
     // for the console
     status, LOG, log, snapshot,
-    config: () => editableView(cfg),
+    config: () => configView(),
     updateConfig, sweep: () => sweep(), retry, resend, dismiss, setOverride, getConversation, getItem, getBeeLocations,
     checkDestinations: (o) => checkDestinations(o),
     // for the command line

@@ -124,6 +124,11 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
         res.writeHead(413, { ...headers("application/json"), Connection: "close" });
         return res.end(JSON.stringify({ error: "Too large" }), () => req.destroy());
       }
+      // A change made to settings that have changed since: nothing was saved. With them as they
+      // are now, when making the change to those is all it takes.
+      if (e?.conflict) {
+        return send(409, { error: String(e.message).slice(0, 600), ...(e.config ? { config: e.config } : {}), ...(e.fileChanged ? { fileChanged: true } : {}) });
+      }
       return send(400, { error: String(e?.message ?? e).slice(0, 600) });
     }
   });

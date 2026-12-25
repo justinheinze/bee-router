@@ -1361,6 +1361,106 @@ test("the console's settings: rules can be read and changed, destinations can't,
   } finally { await s.cleanup(); }
 });
 
+test("a change from the console says which settings it was made to, and isn't saved over settings that have moved on", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    const first = r.config();
+    assert.match(first.version, /^[0-9a-f]{16}$/);
+    assert.equal(first.fileChanged, false);
+    assert.equal(r.config().version, first.version, "the same settings, the same version");
+
+    const second = r.updateConfig({ base: first.version, rules: { minWords: 5 } });
+    assert.equal(second.rules.minWords, 5);
+    assert.notEqual(second.version, first.version);
+    assert.equal(r.config().version, second.version);
+    assert.ok(!("base" in s.p.json("bee-router.json")) && !("version" in s.p.json("bee-router.json")), "the version is never written into the config");
+
+    // Another page, still showing the first settings, saves something else: it isn't saved, and it is given the settings as they are.
+    let refused = null;
+    try { r.updateConfig({ base: first.version, about: "From the page that was behind." }); } catch (e) { refused = e; }
+    assert.equal(refused?.conflict, true);
+    assert.match(refused.message, /changed somewhere else since this page read them/);
+    assert.equal(refused.config.version, second.version);
+    assert.equal(refused.config.rules.minWords, 5);
+    assert.ok(!refused.fileChanged);
+    assert.notEqual(s.p.json("bee-router.json").about, "From the page that was behind.");
+    assert.equal(r.config().version, second.version, "nothing changed");
+
+    // Made again to the settings as they are, it is saved, and the other page's change is still there.
+    const third = r.updateConfig({ base: refused.config.version, about: "From the page that was behind." });
+    assert.equal(third.about, "From the page that was behind.");
+    assert.equal(s.p.json("bee-router.json").rules.minWords, 5);
+
+    // The version is of the settings themselves: put back as they were, it is the one they had. A restart keeps it.
+    assert.equal(r.updateConfig({ base: third.version, rules: { minWords: 25 }, about: first.about }).version, first.version);
+    assert.equal(s.make().config().version, first.version);
+    // Something the page can't see or change isn't part of it.
+    const file = s.p.json("bee-router.json");
+    file.dataDir = "data";
+    writeFileSync(s.p.configPath, JSON.stringify(file, null, 2));
+    assert.equal(s.make().config().version, first.version);
+
+    // A change that can't work is refused before anything else is looked at, as it always was.
+    assert.throws(() => r.updateConfig(null), /Nothing to save/);
+    assert.throws(() => r.updateConfig([]), /Nothing to save/);
+  } finally { await s.cleanup(); }
+});
+
+test("a config file edited by hand is never saved over from the console: the router reads it again first", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    const version = r.config().version;
+    // Rewritten with the same settings (other spacing): nothing has changed.
+    writeFileSync(s.p.configPath, JSON.stringify(s.p.json("bee-router.json")));
+    assert.equal(r.config().fileChanged, false);
+
+    const edited = s.p.json("bee-router.json");
+    edited.about = "Edited by hand.";
+    edited.destinations.archive.dir = "archive/Mine";   // something the console can't see at all
+    writeFileSync(s.p.configPath, JSON.stringify(edited, null, 2));
+    assert.equal(r.config().fileChanged, true);
+    assert.equal(r.config().about, sampleRaw().about, "the router still runs on what it read");
+
+    for (const change of [{ rules: { minWords: 5 } }, { base: version, rules: { minWords: 5 } }, { base: "an old one", rules: { minWords: 5 } }]) {
+      let refused = null;
+      try { r.updateConfig(change); } catch (e) { refused = e; }
+      assert.equal(refused?.conflict, true);
+      assert.equal(refused.fileChanged, true);
+      assert.equal(refused.config, undefined, "making the change again wouldn't help, so the settings aren't handed back");
+      assert.match(refused.message, /changed by hand since the router read it\. Restart the router, or reload it/);
+    }
+    assert.deepEqual(s.p.json("bee-router.json"), edited, "the edit is still there");
+    assert.equal(r.cfg().rules.minWords, 25);
+
+    // Half written, or gone: also not something to save over.
+    writeFileSync(s.p.configPath, '{ "about": "half');
+    assert.equal(r.config().fileChanged, true);
+    assert.throws(() => r.updateConfig({ rules: { minWords: 5 } }), /changed by hand/);
+    assert.equal(s.p.read("bee-router.json"), '{ "about": "half');
+    rmSync(s.p.configPath);
+    assert.equal(r.config().fileChanged, true);
+    assert.throws(() => r.updateConfig({ rules: { minWords: 5 } }), /changed by hand/);
+    assert.ok(!existsSync(s.p.configPath));
+
+    // Read again, the edit applies, and the console can save once more: its change on top of the edit.
+    writeFileSync(s.p.configPath, JSON.stringify(edited, null, 2));
+    r.reload();
+    assert.equal(r.config().fileChanged, false);
+    assert.equal(r.config().about, "Edited by hand.");
+    const saved = r.updateConfig({ base: r.config().version, rules: { minWords: 5 } });
+    assert.equal(saved.fileChanged, false);
+    const onDisk = s.p.json("bee-router.json");
+    assert.equal(onDisk.rules.minWords, 5);
+    assert.equal(onDisk.about, "Edited by hand.");
+    assert.equal(onDisk.destinations.archive.dir, "archive/Mine");
+    // What the console itself wrote is not an edit by hand.
+    assert.equal(r.config().fileChanged, false);
+    assert.equal(r.updateConfig({ rules: { minWords: 6 } }).rules.minWords, 6);
+  } finally { await s.cleanup(); }
+});
+
 test("trying a conversation out: where it would go and what would be sent, with secrets hidden", async () => {
   const s = await setup();
   try {
