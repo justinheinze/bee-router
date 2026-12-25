@@ -18,11 +18,11 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MANIFEST = JSON.stringify({
-  name: "Bee Router", short_name: "Bee Router", start_url: "/", display: "standalone",
+  name: "Worker Bee", short_name: "Worker Bee", start_url: "/", display: "standalone",
   background_color: "#1b1b1a", theme_color: "#1b1b1a",
   icons: [
-    { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-    { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    { src: "/icons/icon-192.png?v=2", sizes: "192x192", type: "image/png" },
+    { src: "/icons/icon-512.png?v=2", sizes: "512x512", type: "image/png" },
   ],
 });
 
@@ -82,6 +82,7 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
           res.writeHead(200, { ...headers("text/html; charset=utf-8"), "Content-Security-Policy": csp(nonce) });
           return res.end(req.method === "HEAD" ? undefined : page);
         }
+        if (path === "/icons/bee.svg") return send(200, readFileSync(join(HERE, path)), "image/svg+xml");
         if (/^\/icons\/icon-(180|192|512)\.png$/.test(path)) {
           res.writeHead(200, { ...headers("image/png"), "Cache-Control": "max-age=86400" });
           return res.end(readFileSync(join(HERE, path)));
@@ -155,7 +156,7 @@ function wrongHost(host) {
   // Only something that looks like a host name is repeated back.
   const name = /^[A-Za-z0-9.:[\]-]{1,255}$/.test(host) ? host : null;
   return [
-    `bee-router's console doesn't answer to ${name ? `"${name}"` : "that name"}.`,
+    `Worker Bee's console doesn't answer to ${name ? `"${name}"` : "that name"}.`,
     "",
     "If this is how you reach it, add the name to the router's config file and restart the router:",
     "",

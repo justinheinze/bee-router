@@ -141,7 +141,8 @@ export function build(out) {
     writeFileSync(join(out, p.url), template.replace(/%(\w+)%/g, (_, name) => values[name]));
   }
   writeFileSync(join(out, 'search.js'), 'window.docs = ' + JSON.stringify(search) + ';\n');
-  for (const file of ['style.css', 'docs.js', 'bee.svg']) copyFileSync(join(root, 'site', file), join(out, file));
+  copyFileSync(join(root, 'src/icons/bee.svg'), join(out, 'bee.svg'));
+  for (const file of ['style.css', 'docs.js']) copyFileSync(join(root, 'site', file), join(out, file));
   return pages.length;
 }
 

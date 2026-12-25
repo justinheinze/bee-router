@@ -107,7 +107,18 @@ test("the page is served under a fresh nonce, with headers that keep other sites
 
     const manifest = await call(s.port, { path: "/manifest.webmanifest" });
     assert.equal(manifest.headers["content-type"], "application/manifest+json");
-    assert.equal(JSON.parse(manifest.text).display, "standalone");
+    const app = JSON.parse(manifest.text);
+    assert.equal(app.display, "standalone");
+    assert.equal(app.name, "Worker Bee");
+    assert.equal(app.short_name, app.name);
+    for (const { src } of app.icons) {
+      const image = await call(s.port, { path: src });
+      assert.equal(image.status, 200);
+      assert.equal(image.headers["content-type"], "image/png");
+    }
+    const logo = await call(s.port, { path: "/icons/bee.svg" });
+    assert.equal(logo.headers["content-type"], "image/svg+xml");
+    assert.equal(logo.text, readFileSync(join(ROOT, "src/icons/bee.svg"), "utf8"));
     assert.equal((await call(s.port, { path: "/nope" })).status, 404);
   } finally { await s.cleanup(); }
 });
@@ -116,6 +127,10 @@ test("the page that ships with the router is one document with a nonce on its st
   const page = join(ROOT, "src", "console.html");
   if (!existsSync(page)) return;   // written separately; this runs once it is there
   const html = readFileSync(page, "utf8");
+  assert.ok(html.includes("<title>Worker Bee</title>"));
+  assert.ok(html.includes("<h1>Worker Bee</h1>"));
+  assert.ok(html.includes('name="apple-mobile-web-app-title" content="Worker Bee"'));
+  assert.doesNotMatch(html, /Bee Router/i);
   for (const tag of html.match(/<(script|style)\b[^>]*>/g) ?? []) assert.match(tag, /nonce="__NONCE__"/, tag);
   assert.ok(!/\son[a-z]+\s*=\s*["']/i.test(html.replace(/<script[\s\S]*?<\/script>/g, "")), "no inline event handlers: the policy would block them");
   assert.ok(!/<script[^>]+src=|<link[^>]+href="https?:/i.test(html), "nothing is loaded from another site");
@@ -137,7 +152,7 @@ test("only the console's own names are answered", async () => {
     assert.equal(lost.status, 403);
     assert.match(lost.headers["content-type"], /^text\/plain/);
     assert.equal(lost.headers["x-content-type-options"], "nosniff");
-    assert.match(lost.text, /^bee-router's console doesn't answer to "mybox\.tailnet-name\.ts\.net"\.\n/);
+    assert.match(lost.text, /^Worker Bee's console doesn't answer to "mybox\.tailnet-name\.ts\.net"\.\n/);
     assert.match(lost.text, /\n {2}"console": \{ "allowHosts": \["mybox\.tailnet-name\.ts\.net"\] \}\n/);
     assert.ok(lost.bytes < 600, "no page, no data");
     // What isn't a host name isn't repeated back.

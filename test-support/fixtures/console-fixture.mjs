@@ -680,7 +680,7 @@ try {
     const n = feed.filter((x) => x.type === type).length;
     return `${n} ${n === 1 ? one : many}`;
   };
-  console.log(`\nBee Router console, over made-up data:\n\n  http://localhost:${port}\n`);
+  console.log(`\nWorker Bee console, over made-up data:\n\n  http://localhost:${port}\n`);
   console.log(`In the feed: ${count("conversation", "conversation")}, ${count("todo", "todo")}, ${count("journal", "voice note")}, ${count("daily", "daily summary", "daily summaries")}, ${count("fact", "fact")}.`);
   console.log(`Its files are in ${p.dir} (removed when this stops). Ctrl-C stops it.`);
 } catch (e) {

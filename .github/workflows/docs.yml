@@ -2,7 +2,7 @@ name: Publish documentation
 on:
   push:
     branches: [main]
-    paths: [README.md, 'recipes/**', 'site/**', '.github/workflows/docs.yml']
+    paths: [README.md, 'recipes/**', 'site/**', 'src/icons/bee.svg', '.github/workflows/docs.yml']
   workflow_dispatch:
 
 permissions:
