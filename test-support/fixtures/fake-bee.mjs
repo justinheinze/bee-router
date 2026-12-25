@@ -6,10 +6,11 @@
 // world.json: { timezone, conversations: [full conversation objects], todos, journals,
 //               daily_summaries, facts, clusters,
 //               fail: "login" | "down" | any other reason, word for word | null, failOnly: "todos" | … | null,
+//               hang: true (a command that isn't the stream never answers),
 //               streamHello: what is printed on connecting: nothing given → a blank line, "json" → an
 //                            event, "none" → nothing at all, any other text → that text,
 //               streamFail: reason | null (the stream fails with it), streamExit: code | null (it ends without a word),
-//               log: file each call is written to }
+//               log: file each call is written to, pids: file each call's process id is written to }
 // Everything is made up. Nothing here talks to Bee.
 //
 // It fails the way the real CLI does (0.9.0, watched against a made-up server): the reason on
@@ -26,6 +27,7 @@ const flag = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 
 const out = (v) => { process.stdout.write(JSON.stringify(v) + "\n"); };
 const w = world();
 if (w.log) appendFileSync(w.log, argv.join(" ") + "\n");
+if (w.pids) appendFileSync(w.pids, `${argv[0]} ${process.pid}\n`);
 
 const usage = (group) => (group === "stream"
   ? "bee stream\nbee stream --types <list>\nbee stream --json\n\nStream events as they happen.\n"
@@ -37,6 +39,8 @@ const REASONS = { login: 'Not logged in. Run "bee login" first.', down: "Request
 if (w.fail && argv[0] !== "stream") fail(REASONS[w.fail] ?? w.fail);
 // failOnly: "todos" makes that one group of commands fail, and leaves the rest working.
 if (w.failOnly && argv[0] === w.failOnly) fail("Request failed with status 500");
+// A request Bee never answers. It gives up by itself in the end, so a test that fails leaves nothing running.
+if (w.hang && argv[0] !== "stream") { await new Promise((r) => setTimeout(r, 20_000)); process.exit(0); }
 
 const page = (items, key) => {
   const limit = Number(flag("--limit") ?? 20);

@@ -34,9 +34,16 @@ export function run(cmd, args = [], { input = "", timeoutMs = 180_000, env, cwd 
       reject(new ProcessError(`couldn't start ${cmd}: ${e.message}`));
       return;
     }
-    let out = "", err = "", timedOut = false, settled = false;
+    let out = "", err = "", settled = false;
     const done = (fn, v) => { if (!settled) { settled = true; clearTimeout(timer); fn(v); } };
-    const timer = setTimeout(() => { timedOut = true; p.kill("SIGKILL"); }, timeoutMs);
+    // Too long: stopped, and said at once. Waiting for its output to end would wait for whatever
+    // it started as well (the Bee CLI is a launcher in front of the real program), which is left
+    // holding that output and may be the very thing that hangs.
+    const timer = setTimeout(() => {
+      try { p.kill("SIGKILL"); } catch {}
+      for (const io of [p.stdin, p.stdout, p.stderr]) io?.destroy();
+      done(reject, new ProcessError(`${shortName(cmd)} took longer than ${Math.round(timeoutMs / 1000)} seconds`, { stdout: out, stderr: err, timedOut: true }));
+    }, timeoutMs);
     p.stdout.on("data", (d) => { out += d; });
     p.stderr.on("data", (d) => { err += d; });
     p.on("error", (e) => done(reject, new ProcessError(
@@ -44,7 +51,6 @@ export function run(cmd, args = [], { input = "", timeoutMs = 180_000, env, cwd 
       { notFound: e.code === "ENOENT" },
     )));
     p.on("close", (code) => {
-      if (timedOut) return done(reject, new ProcessError(`${shortName(cmd)} took longer than ${Math.round(timeoutMs / 1000)} seconds`, { stdout: out, stderr: err, timedOut: true }));
       if (code === 0) return done(resolve, out);
       const said = (err.trim() || out.trim()).slice(0, 400);
       // "node classify.mjs exited 3", not the whole path to each: the reason is shown to people.

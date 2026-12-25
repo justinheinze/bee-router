@@ -6,7 +6,7 @@ import { createHmac } from "node:crypto";
 import { statSync, existsSync, readdirSync, appendFileSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
 import { run, ProcessError } from "../src/proc.mjs";
-import { conv, said, words, sampleRaw, receiver, held, project, until, sleep, T0, EXPO, VENUE, FAKE_MCP, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "../test-support/helpers.mjs";
+import { conv, said, words, sampleRaw, receiver, held, project, until, sleep, T0, EXPO, VENUE, FIX, FAKE_MCP, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "../test-support/helpers.mjs";
 
 const MIN = 60_000;
 const ENV = { DOCS_TOKEN: "tok-1234567890", HERMES_SECRET: "hermes-secret-9", TASKS_API_KEY: "tasks-key-4242" };
@@ -1841,27 +1841,47 @@ test("a conversation being sorted when the router is stopped is left for the nex
   } finally { await s.cleanup(); }
 });
 
-test("the stream asks only for the events its routes use, and reconnects when that changes", async () => {
-  const s = await setup({ options: { timing: { settleMs: 30, reconnectSeconds: 0.05, aliveMs: 40 } }, world: { log: null } });
-  try {
-    const logPath = join(s.p.dir, "bee.log");
-    s.p.setWorld((w) => { w.log = logPath; });
-    const r = s.make();
-    await r.start();
-    await until(() => r.status.stream === "connected");
-    const streams = () => readFileSync(logPath, "utf8").split("\n").filter((l) => l.startsWith("stream"));
-    assert.deepEqual(streams(), ["stream --types update-conversation-summary,update-conversation --json"]);
-    // A todo route is added by hand and the config is read again.
-    const raw = s.p.json("bee-router.json");
-    raw.routes.Personal.on = ["conversation", "todo"];
-    writeFileSync(s.p.configPath, JSON.stringify(raw));
-    r.reload();
-    await until(() => streams().length === 2, { what: "the stream to restart" });
-    assert.equal(streams()[1], "stream --types update-conversation-summary,update-conversation,todo-created,todo-updated --json");
-    await until(() => r.status.stream === "connected");
-    assert.deepEqual(r.snapshot().status.problems, []);
-  } finally { await s.cleanup(); }
-});
+// The real CLI is a launcher that starts the real program and waits for it: stopping the launcher
+// alone leaves that program running and the stream open. So this is tried both ways.
+for (const [how, program] of [["", null], [", through the CLI's launcher", join(FIX, "fake-bee-launcher.mjs")]]) {
+  test(`the stream asks only for the events its routes use, and reconnects when that changes${how}`, async () => {
+    const s = await setup({ options: { timing: { settleMs: 30, reconnectSeconds: 0.05, aliveMs: 40 } }, world: { log: null } });
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const pidsPath = join(s.p.dir, "bee.pids");
+    const programs = () => { try { return readFileSync(pidsPath, "utf8").split("\n").filter((l) => l.startsWith("stream ")).map((l) => Number(l.split(" ")[1])); } catch { return []; } };
+    try {
+      const logPath = join(s.p.dir, "bee.log");
+      s.p.setWorld((w) => { w.log = logPath; w.pids = pidsPath; });
+      if (program) {
+        const raw = s.p.json("bee-router.json");
+        raw.bee.command[1] = program;
+        writeFileSync(s.p.configPath, JSON.stringify(raw));
+      }
+      const r = s.make();
+      await r.start();
+      await until(() => r.status.stream === "connected");
+      const streams = () => readFileSync(logPath, "utf8").split("\n").filter((l) => l.startsWith("stream"));
+      assert.deepEqual(streams(), ["stream --types update-conversation-summary,update-conversation --json"]);
+      // A todo route is added by hand and the config is read again.
+      const raw = s.p.json("bee-router.json");
+      raw.routes.Personal.on = ["conversation", "todo"];
+      writeFileSync(s.p.configPath, JSON.stringify(raw));
+      r.reload();
+      await until(() => streams().length === 2, { what: "the stream to restart" });
+      assert.equal(streams()[1], "stream --types update-conversation-summary,update-conversation,todo-created,todo-updated --json");
+      await until(() => r.status.stream === "connected");
+      assert.deepEqual(r.snapshot().status.problems, []);
+      // The one it replaced is gone, and stopping leaves none behind.
+      await until(() => programs().length === 2 && !alive(programs()[0]), { what: "the first stream's program to stop" });
+      assert.ok(alive(programs()[1]));
+      await r.stop();
+      await until(() => !alive(programs()[1]), { what: "the second stream's program to stop" });
+    } finally {
+      for (const pid of programs()) { try { process.kill(pid, "SIGKILL"); } catch {} }
+      await s.cleanup();
+    }
+  });
+}
 
 test("a live stream that can't be opened isn't taken for a working one: it is tried less and less often, its problem stays open, and Bee isn't asked for it", async () => {
   const page = "Stream failed: 502 <html>\n<head><title>502 Bad Gateway</title></head>\n<body>\n<center><h1>502 Bad Gateway</h1></center>\n</body>\n</html>";

@@ -3,16 +3,20 @@
 // The pretend CLI behaves as the real one (0.9.0) was seen to when run against a made-up server:
 // a command that fails gives its reason on stderr, prints how it is used on stdout, and exits 1;
 // a stream prints a line on connecting (blank, when the server's hello carries nothing) and then
-// one line of JSON an event.
+// one line of JSON an event; and the CLI is a launcher that starts the real program and waits.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createBee, isLoginError, isGone, firstLine } from "../src/bee.mjs";
-import { ProcessError } from "../src/proc.mjs";
-import { project, until, sleep, FAKE_BEE } from "../test-support/helpers.mjs";
+import { run, ProcessError } from "../src/proc.mjs";
+import { project, until, sleep, FAKE_BEE, FIX, readFileSync, join } from "../test-support/helpers.mjs";
 
+const LAUNCHER = join(FIX, "fake-bee-launcher.mjs");
 const account = (world = {}) => project({ config: {}, world });
-const cli = (p) => ["node", FAKE_BEE, "--world", p.worldPath];
+const cli = (p, program = FAKE_BEE) => ["node", program, "--world", p.worldPath];
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** The process ids the pretend CLI wrote down, for the calls that began with this word. */
+const pidsOf = (p, what) => { try { return readFileSync(join(p.dir, "pids"), "utf8").split("\n").filter((l) => l.startsWith(`${what} `)).map((l) => Number(l.split(" ")[1])); } catch { return []; } };
 
 /** Starts the stream and keeps what it reported, with the time each thing came. */
 function listen(bee, types = ["update-conversation"]) {
@@ -171,6 +175,40 @@ test("the stream: one that fails is never a sign of life, and says why once, in 
     assert.deepEqual([ended.lines, ended.said, ended.closed.code], [[], [], 0]);
   } finally {
     for (const s of streams) s.handle.kill();
+    p.cleanup();
+  }
+});
+
+test("the CLI is a launcher in front of the real program: stopping the stream stops both", async () => {
+  const p = account({ streamHello: "json" });
+  p.setWorld((w) => { w.pids = join(p.dir, "pids"); });
+  let program;
+  try {
+    const got = listen(createBee(() => cli(p, LAUNCHER), { aliveMs: 50 }));
+    await until(() => got.lines.length === 1, { what: "the stream to connect" });
+    [program] = pidsOf(p, "stream");
+    assert.ok(alive(program));
+    got.handle.kill();
+    await until(() => got.closed, { timeoutMs: 3000, what: "the stream to be over once it is stopped" });
+    await until(() => !alive(program), { timeoutMs: 3000, what: "the program behind the launcher to stop" });
+    got.handle.kill();   // stopping what has stopped does nothing
+  } finally {
+    if (program) { try { process.kill(program, "SIGKILL"); } catch {} }
+    p.cleanup();
+  }
+});
+
+test("a command that runs too long is reported when the time is up, though what it started is still running", async () => {
+  const p = account({ hang: true });
+  p.setWorld((w) => { w.pids = join(p.dir, "pids"); });
+  try {
+    const began = Date.now();
+    const e = await run("node", [LAUNCHER, "--world", p.worldPath, "me", "--json"], { timeoutMs: 1000 }).catch((x) => x);
+    assert.ok(e instanceof ProcessError && e.timedOut, String(e));
+    assert.match(e.message, /^node took longer than 1 seconds$/);
+    assert.ok(Date.now() - began < 5000, `reported after ${Date.now() - began} ms`);
+  } finally {
+    for (const pid of pidsOf(p, "me")) { try { process.kill(pid, "SIGKILL"); } catch {} }
     p.cleanup();
   }
 });

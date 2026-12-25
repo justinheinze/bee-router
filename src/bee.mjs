@@ -7,6 +7,8 @@
 //   - `bee stream --json` prints one line of JSON an event. On connecting it prints what the
 //     server's hello carries, which is a blank line when that is nothing. A stream that can't be
 //     opened, or breaks, fails like any command: its usage text arrives where the events do.
+//   - The `bee` on the PATH is a launcher that starts the real program and waits for it.
+//     Stopping the launcher leaves that program running, and holding the launcher's output open.
 
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -67,13 +69,21 @@ export function createBee(getCommand = () => "bee", { runner = run, cwd = undefi
      *   onStderr(line)  what the CLI had to say, one line a time it spoke
      *   onError(e)      it couldn't be started
      *   onClose(code)   it is over
-     * Returns the process.
+     * Returns { kill() }, which stops the CLI and what it started.
      */
     stream(types, { onLine, onStderr, onError, onClose } = {}) {
       const { cmd, args } = commandLine(getCommand());
-      const p = spawn(cmd, [...args, "stream", "--types", types.join(","), "--json"], { stdio: ["ignore", "pipe", "pipe"], cwd });
+      // In a process group of its own, so that the launcher and the program it starts are stopped together.
+      const grouped = process.platform !== "win32";
+      const p = spawn(cmd, [...args, "stream", "--types", types.join(","), "--json"], { stdio: ["ignore", "pipe", "pipe"], cwd, detached: grouped });
       let over = false, held = null;
-      const end = () => { over = true; clearTimeout(held); };
+      const kill = () => {
+        if (over) return;
+        try { if (grouped && p.pid) { process.kill(-p.pid, "SIGTERM"); return; } } catch {}
+        try { p.kill(); } catch {}
+      };
+      const end = () => { over = true; clearTimeout(held); process.off("exit", kill); };
+      process.on("exit", kill);   // the router going down any other way than stop() takes the stream with it
 
       createInterface({ input: p.stdout }).on("line", (line) => {
         if (isJson(line)) { onLine?.(line); return; }
@@ -93,7 +103,7 @@ export function createBee(getCommand = () => "bee", { runner = run, cwd = undefi
       });
       p.on("error", (e) => { end(); onError?.(e); });
       p.on("close", (code) => { end(); onClose?.(code); });
-      return p;
+      return { pid: p.pid, kill };
     },
   };
 }

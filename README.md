@@ -645,9 +645,9 @@ node test-support/fixtures/console-fixture.mjs   # the console over made-up data
 ```
 
 A bare `node --test` runs the same tests. `test/` holds only tests; what they share (the pretend
-Bee CLI, the pretend services, the demo console) is in `test-support/`. The pretend Bee CLI fails
-and connects the way the real one (0.9.0) was seen to: the reason on stderr and its usage text on
-stdout, a blank line on connecting.
+Bee CLI, the pretend services, the demo console) is in `test-support/`. The pretend Bee CLI fails,
+connects and is started the way the real one (0.9.0) was seen to: the reason on stderr and its
+usage text on stdout, a blank line on connecting, a launcher in front of the real program.
 
 A destination kind is one file in `src/destinations/` with a handful of functions (`validate`,
 `deliver`, `preview`, and optionally `ready`, `check`, `probe`); `src/destinations/index.mjs`
