@@ -17,13 +17,15 @@ conversation does.
 | Problem | When |
 |---|---|
 | Bee isn't answering, or its login has expired | after `afterMinutes` |
-| The live connection to Bee is down | after `afterMinutes` |
+| The live connection to Bee is down, while Bee itself answers | after `afterMinutes` |
 | A destination isn't answering, with items waiting for it | after `afterMinutes` |
 | Items are waiting for a destination that is no longer in the config | after `afterMinutes` |
 | An item failed for good (five tries, unless you changed `delivery.maxAttempts`) | at once |
 | A destination accepted an item and then didn't finish with it (a [Hermes](hermes.md) run that crashed or never started) | at once |
 
 A blip that clears by itself within `afterMinutes` never reaches you. Each problem is sent once.
+While Bee isn't answering or its login has expired, the live connection is down for the same
+reason, so you hear of the one and not of both.
 Every problem shows in the console straight away, whether or not it has been sent, and
 `bee-router status` lists them.
 

@@ -129,6 +129,8 @@ export function createRouter(loaded, {
   // that began before a restart is still the same problem after it, with the same clock. That is
   // also what makes alerts work when the router is run from cron, one pass at a time. Each kind is
   // cleared by whatever finds it fixed: the next look at Bee, the next delivery, the next stream line.
+  // state.beeBackAt is kept for the same reason: when Bee answered again after a trouble that was
+  // told about, which is where the live connection's alert is counted from (see checkAlertsNow).
 
   function publishProblems() {
     status.problems = Object.entries(state.problems).map(([key, p]) => ({
@@ -222,7 +224,7 @@ export function createRouter(loaded, {
     return ok;
   }
 
-  let alerting = false;
+  let alerting = false, streamAlertWaits = false;
   /** Sends the alerts that are due and closes the ones whose problem is gone. */
   function checkAlerts() { return unlessStopped(checkAlertsNow); }
   async function checkAlertsNow() {
@@ -230,10 +232,19 @@ export function createRouter(loaded, {
     alerting = true;
     try {
       const after = cfg.alerts.afterMinutes * 60_000;
-      const due = Object.entries(state.problems).filter(([key, p]) => !state.alerts[key] && (p.now || now() - p.since >= after));
+      // One cause, one alert. While Bee itself can't be read, its live connection being down is the
+      // same trouble. Once you have been told of that, a connection still down when Bee answers
+      // again is a trouble of its own, counted from then (state.beeBackAt).
+      const covered = (key) => key === "stream" && Boolean(state.problems.bee);
+      const begun = (key, p) => (key === "stream" ? Math.max(p.since, state.beeBackAt ?? 0) : p.since);
+      const due = Object.entries(state.problems).filter(([key, p]) => !state.alerts[key] && !covered(key) && (p.now || now() - begun(key, p) >= after));
       const gone = Object.entries(state.alerts).filter(([key]) => !state.problems[key]);
+      // Nor is the connection called down while that is being found out. Its alert waits for the
+      // try under way to end, which asks for this check again, or else for the next round.
+      streamAlertWaits = streamUndecided() && due.some(([key]) => key === "stream");
 
       for (const [key, p] of due) {
+        if (key === "stream" && streamAlertWaits) continue;
         const a = await openAlert(key, p);
         if (!a) continue;   // nobody was told: try again next round
         state.alerts[key] = a;
@@ -1075,7 +1086,11 @@ export function createRouter(loaded, {
     } catch (e) {
       if (!stopped) log(`sweep failed: ${e.message}`);
     } finally {
-      if (!beeRefused && !stopped) clearProblem("bee");
+      if (!beeRefused && !stopped) {
+        const wasDown = Boolean(state.problems.bee), told = Boolean(state.alerts.bee);
+        clearProblem("bee");
+        if (wasDown) beeAnswersAgain(told);
+      }
       sweeping = false;
       await drain();
       if (again && !stopped) { again = false; setTimeout(sweep, 1000); }
@@ -1085,16 +1100,25 @@ export function createRouter(loaded, {
   // ---------------------------------------------------------------- the live stream
 
   let streamProc = null, streamRetry = null, debounce = null, streamRestart = false;
+  let streamTryAt = null;   // when the try under way began, until it has shown what it does
+  /**
+   * True while it isn't known whether the live connection works: this run hasn't tried it yet, or a
+   * try has only just begun. One that says nothing for half a minute isn't waited for.
+   */
+  const streamUndecided = () => !streamStarted || (streamTryAt !== null && now() - streamTryAt < 30_000);
+
   function watchStream(backoff = reconnectSeconds) {
     if (stopped) return;
     const types = streamTypes();
     if (!types.length) { status.stream = "off"; clearProblem("stream"); return; }   // nothing this config routes is announced live: the regular check finds it
     let healthy = false, ended = false, why = "";
     status.stream = "connecting";
+    streamTryAt = now();
     const onEnd = (code) => {
       if (ended) return;
       ended = true;
       streamProc = null;
+      streamTryAt = null;
       if (stopped) return;
       // Stopped on purpose, to listen for other types: start again at once, and it isn't a problem.
       if (streamRestart) { streamRestart = false; watchStream(); return; }
@@ -1107,13 +1131,15 @@ export function createRouter(loaded, {
         `\`bee stream\` keeps ending (last exit code ${code}${why ? `: ${why}` : ""}), so new items only arrive with the check every ${cfg.bee.pollSeconds} seconds, if at all.\n\nCheck \`bee status\` and the router's log.`);
       log(`bee stream ended (${code}); reconnecting in ${wait}s`);
       streamRetry = setTimeout(() => watchStream(wait), wait * 1000);
+      // An alert that waited for this try needn't wait for the next look at Bee.
+      if (streamAlertWaits) { streamAlertWaits = false; checkAlerts().catch((e) => log(`alerts couldn't be checked: ${e.message}`)); }
     };
     streamProc = bee.stream(types, {
       // A sign of life: an event, or the line the CLI prints on connecting. Never the usage text it
       // prints as it fails, which bee.mjs tells apart.
       onLine: () => {
         if (stopped) return;   // a last line from a stream being closed: nothing is written after stop()
-        if (!healthy) { status.stream = "connected"; status.streamSince = new Date(now()).toISOString(); clearProblem("stream"); }
+        if (!healthy) { status.stream = "connected"; status.streamSince = new Date(now()).toISOString(); streamTryAt = null; streamAlertWaits = false; clearProblem("stream"); }
         status.lastEventAt = new Date(now()).toISOString();
         healthy = true;
         clearTimeout(debounce);
@@ -1123,6 +1149,19 @@ export function createRouter(loaded, {
       onError: (e) => { log(`bee stream couldn't start: ${e.message}`); setTimeout(() => onEnd(null), 200); },
       onClose: onEnd,
     });
+  }
+
+  /**
+   * Bee can be read again. Its live connection, if it is waiting to be tried, is tried now.
+   * told: an alert went out about Bee. Then the connection being down was that same trouble, and
+   * if it stays down it is one of its own from here on (see the alerts). After a blip nobody
+   * heard of, it keeps the time it has been down.
+   */
+  function beeAnswersAgain(told) {
+    if (told) { state.beeBackAt = now(); saveState(); }
+    if (stopped || !streamStarted || streamProc) return;
+    clearTimeout(streamRetry);
+    watchStream();
   }
 
   function restartStream() {

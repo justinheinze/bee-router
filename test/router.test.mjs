@@ -1930,6 +1930,168 @@ test("a live stream that can't be opened isn't taken for a working one: it is tr
   }
 });
 
+test("while Bee can't be read, its live connection being down is the same trouble: one alert, and the connection is tried the moment Bee answers", async () => {
+  // Twenty seconds between tries, so a stream that comes back within a few was tried early.
+  const s = await setup({
+    options: { timing: { settleMs: 30, reconnectSeconds: 20, aliveMs: 40 } },
+    change: (c) => {
+      c.destinations.pager = { type: "webhook", url: "http://127.0.0.1:9/never", body: { text: "{{title}}", status: "{{status}}" }, resolve: true };
+      c.alerts = { to: "pager", afterMinutes: 30 };
+      return c;
+    },
+  });
+  const pager = await receiver();
+  const told = () => pager.requests.map((q) => `${q.json.status}: ${q.json.text}`);
+  try {
+    const raw = s.p.json("bee-router.json");
+    raw.destinations.pager.url = `${pager.url}/alert`;
+    writeFileSync(s.p.configPath, JSON.stringify(raw));
+    const r = s.make();
+    // A look at Bee, and its outcome. Asked for while another look is under way, it comes a second later.
+    const look = async (beeDown) => { await r.sweep(); await until(() => Boolean(r.problems().bee) === beeDown, { what: `a look at Bee that finds it ${beeDown ? "out of reach" : "answering"}` }); };
+    await r.start();
+    await until(() => r.status.stream === "connected", { what: "the stream to connect" });
+
+    // The login expires. Neither the look at Bee nor its stream works, and both have lasted long enough to be told.
+    s.p.setWorld((w) => { w.fail = "login"; w.streamFail = 'Not logged in. Run "bee login" first.'; });
+    await until(() => r.problems().stream, { what: "the stream to drop" });
+    await look(true);
+    assert.deepEqual(Object.keys(r.problems()).sort(), ["bee", "stream"]);
+    s.clock.t += 31 * MIN;
+    await r.checkAlerts();
+    assert.deepEqual(told(), ["open: the Bee login has expired"]);
+
+    // Logged in again. The stream doesn't wait out its twenty seconds.
+    s.p.setWorld((w) => { w.fail = null; w.streamFail = null; });
+    await look(false);
+    await until(() => r.status.stream === "connected", { timeoutMs: 5000, what: "the stream to be tried at once" });
+    await r.checkAlerts();
+    assert.deepEqual(told(), ["open: the Bee login has expired", "resolved: the Bee login has expired"]);
+    assert.deepEqual(r.snapshot().status.problems, []);
+
+    // The other way round: the connection goes first, Bee after it, and the connection stays down
+    // when Bee is back. Then it is a trouble of its own, counted from when Bee answered.
+    s.p.setWorld((w) => { w.streamFail = "Stream failed: 503 Service Unavailable"; });
+    await until(() => r.problems().stream, { what: "the stream to drop again" });
+    const { since } = r.problems().stream;
+    s.p.setWorld((w) => { w.fail = "down"; });
+    await look(true);
+    s.clock.t += 31 * MIN;
+    await r.checkAlerts();
+    assert.deepEqual(told().slice(2), ["open: Bee isn't answering"]);
+    s.p.setWorld((w) => { w.fail = null; });
+    await look(false);
+    await r.checkAlerts();
+    assert.deepEqual(told().slice(2), ["open: Bee isn't answering", "resolved: Bee isn't answering"]);
+    s.clock.t += 29 * MIN;
+    await r.checkAlerts();
+    assert.equal(told().length, 4, "not yet: half an hour from when Bee answered");
+    // A restart doesn't forget from when that is counted.
+    await r.stop();
+    const restarted = s.make();
+    await restarted.start();
+    await until(() => restarted.status.stream === "reconnecting", { what: "the restarted router's stream to fail as well" });
+    await restarted.checkAlerts();
+    assert.equal(told().length, 4, "nor after a restart");
+    s.clock.t += 2 * MIN;
+    await restarted.checkAlerts();
+    assert.deepEqual(told().slice(4), ["open: the live connection to Bee is down"]);
+    assert.equal(restarted.problems().stream.since, since, "and it is still on record as down since it dropped");
+  } finally { await pager.close(); await s.cleanup(); }
+});
+
+test("the live connection isn't called down while that is being found out: not before a run has tried it, nor while a try is under way", async () => {
+  const s = await setup({
+    options: { timing: { settleMs: 30, reconnectSeconds: 20, aliveMs: 40 } },
+    change: (c) => {
+      c.destinations.pager = { type: "webhook", url: "http://127.0.0.1:9/never", body: { text: "{{title}}", status: "{{status}}" }, resolve: true };
+      c.alerts = { to: "pager", afterMinutes: 30 };
+      return c;
+    },
+  });
+  const pager = await receiver();
+  const told = () => pager.requests.map((q) => `${q.json.status}: ${q.json.text}`);
+  try {
+    const raw = s.p.json("bee-router.json");
+    raw.destinations.pager.url = `${pager.url}/alert`;
+    writeFileSync(s.p.configPath, JSON.stringify(raw));
+    const look = async (r, beeDown) => { await r.sweep(); await until(() => Boolean(r.problems().bee) === beeDown, { what: `a look at Bee that finds it ${beeDown ? "out of reach" : "answering"}` }); };
+
+    // The router is stopped with the connection down, and started three quarters of an hour later.
+    // What is on record is that long ago. That says nothing of the connection now: it hasn't been tried.
+    const first = s.make();
+    await first.start();
+    await until(() => first.status.stream === "connected", { what: "the stream to connect" });
+    s.p.setWorld((w) => { w.streamFail = "Stream failed: 503 Service Unavailable"; });
+    await until(() => first.problems().stream, { what: "the stream to drop" });
+    await first.stop();
+    s.clock.t += 45 * MIN;
+    s.p.setWorld((w) => { w.streamFail = null; });
+    const r = s.make();
+    assert.deepEqual(r.snapshot().status.problems.map((p) => p.key), ["stream"]);
+    await r.checkAlerts();
+    assert.deepEqual(told(), [], "not before this run has tried");
+    await r.start();
+    await until(() => r.status.stream === "connected", { what: "the stream to connect after the restart" });
+    await r.checkAlerts();
+    assert.deepEqual(told(), []);
+    assert.deepEqual(r.snapshot().status.problems, []);
+
+    // The connection drops and stays down. Just before that is told, Bee stops answering for a moment.
+    const blip = async () => {
+      s.p.setWorld((w) => { w.streamFail = "Stream failed: 503 Service Unavailable"; });
+      await until(() => r.problems().stream, { what: "the stream to drop" });
+      s.clock.t += 29 * MIN;
+      s.p.setWorld((w) => { w.fail = "down"; });
+      await look(r, true);
+      s.clock.t += 2 * MIN;
+      await r.checkAlerts();
+    };
+    await blip();
+    assert.deepEqual(told(), [], "while Bee isn't answering nothing is said of its connection, and Bee has only just stopped");
+    // Bee answers and the stream can be opened again. It is tried at once, and the check that
+    // comes with that look at Bee doesn't call it down while it is being tried.
+    s.p.setWorld((w) => { w.fail = null; w.streamFail = null; });
+    await look(r, false);
+    await r.checkAlerts();
+    await until(() => r.status.stream === "connected", { timeoutMs: 5000, what: "the stream to be tried at once" });
+    await r.checkAlerts();
+    assert.deepEqual(told(), [], "it was back before anybody was told, so nobody is");
+    assert.deepEqual(r.snapshot().status.problems, []);
+
+    // The same, but this time the try neither connects nor ends. It is waited for, though not for
+    // long: half a minute on, the connection is called down, as it has been for half an hour.
+    await blip();
+    s.p.setWorld((w) => { w.fail = null; w.streamFail = null; w.streamHello = "none"; });
+    await look(r, false);
+    await r.checkAlerts();
+    assert.equal(r.status.stream, "connecting");
+    assert.deepEqual(told(), [], "the try has only just begun");
+    s.clock.t += 31_000;
+    await r.checkAlerts();
+    assert.deepEqual(told(), ["open: the live connection to Bee is down"]);
+    // Its first event shows it was working after all.
+    s.p.setWorld((w) => { w.streamTick = (w.streamTick ?? 0) + 1; delete w.streamHello; });
+    await until(() => r.status.stream === "connected", { timeoutMs: 5000, what: "the stream's first event" });
+    await r.checkAlerts();
+    assert.deepEqual(told().slice(1), ["resolved: the live connection to Bee is down"]);
+
+    // And once more, with a stream that still can't be opened when Bee answers. Nobody heard of
+    // Bee's blip, so the connection has been down for as long as it has: told the moment that try
+    // has failed, without waiting for the next look at Bee.
+    await blip();
+    const { since } = r.problems().stream;
+    assert.equal(told().length, 2);
+    s.p.setWorld((w) => { w.fail = null; });
+    await look(r, false);
+    await r.checkAlerts();
+    await until(() => told().length > 2, { timeoutMs: 5000, what: "the alert, once the try has failed" });
+    assert.deepEqual(told().slice(2), ["open: the live connection to Bee is down"]);
+    assert.equal(r.problems().stream.since, since, "on record as down since it dropped");
+    assert.equal(r.status.stream, "reconnecting");
+  } finally { await pager.close(); await s.cleanup(); }
+});
+
 test("one router per data folder: a second process is refused, a crashed one's lock is taken over", async () => {
   const s = await setup();
   try {

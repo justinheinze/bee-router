@@ -76,8 +76,8 @@ The first time it runs, the router starts from now: what Bee already holds is le
 
 **Watch.** The router listens to `bee stream` and also asks Bee every two minutes, so a dropped
 connection loses nothing. A connection that drops is opened again in five seconds; one that can't
-be opened is tried less and less often, up to every five minutes. A conversation is taken in once
-Bee has finished its transcript and summary.
+be opened is tried less and less often, up to every five minutes, and at once when Bee answers
+again. A conversation is taken in once Bee has finished its transcript and summary.
 Once an hour it reads further back, so a recording that reaches Bee late (the wearable was out of
 range) is still taken in.
 
@@ -530,8 +530,9 @@ is fixed if the destination has a `resolve`:
 
 What counts: the Bee login expired, Bee or its live connection has been down for `afterMinutes`,
 a destination hasn't answered for that long, a delivery was set aside (at once), an agent run
-crashed, stalled or never started (at once). What the router says about Bee, in an alert, in the
-console and in its log, is the reason the Bee CLI gave, on one line.
+crashed, stalled or never started (at once). While Bee itself can't be read, its live connection
+being down is the same trouble, and you are told of it once. What the router says about Bee, in an
+alert, in the console and in its log, is the reason the Bee CLI gave, on one line.
 
 A problem is kept on record with the time it began. A restart neither forgets it nor tells you
 twice, and alerts work the same when `bee-router once` runs from cron.
