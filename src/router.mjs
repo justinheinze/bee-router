@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { VERSION } from "./version.mjs";
 import { loadConfig, writeJson, editableView, applyPatch } from "./config.mjs";
-import { createBee, isLoginError } from "./bee.mjs";
+import { createBee, isLoginError, isGone, firstLine } from "./bee.mjs";
 import { createClassifier } from "./classify.mjs";
 import { decide, decideSimple, destinationsOf, routesFor, scheduleFor, placeFor } from "./rules.mjs";
 import {
@@ -721,10 +721,8 @@ export function createRouter(loaded, {
     }
     return null;
   }
-  /** True when Bee answered that it has no such item, as against not answering. */
-  const isGone = (e) => /\bnot found\b|\b404\b/i.test(String(e?.message ?? e));
-  /** What a failed `bee … get` said, in one line: the CLI prints how it is used after the reason. */
-  const beeSaid = (e) => String(e?.message ?? e).split(/\r?\n/)[0].trim().slice(0, 240);
+  /** What a failed `bee … get` said, in one line. */
+  const beeSaid = (e) => firstLine(e?.message ?? e);
 
   /**
    * A conversation's summary and transcript: from Bee, or the router's own copy when Bee doesn't

@@ -528,7 +528,8 @@ is fixed if the destination has a `resolve`:
 
 What counts: the Bee login expired, Bee or its live connection has been down for `afterMinutes`,
 a destination hasn't answered for that long, a delivery was set aside (at once), an agent run
-crashed, stalled or never started (at once).
+crashed, stalled or never started (at once). What the router says about Bee, in an alert, in the
+console and in its log, is the reason the Bee CLI gave, on one line.
 
 A problem is kept on record with the time it began. A restart neither forgets it nor tells you
 twice, and alerts work the same when `bee-router once` runs from cron.

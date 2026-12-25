@@ -855,8 +855,8 @@ test("the console can read any item the router took in: Bee's version now, or th
 
     // Bee isn't answering: that is the error. "Bee doesn't have it" is only said when Bee said so.
     s.p.setWorld((w) => { w.fail = "down"; });
-    await assert.rejects(r.getItem("journal-9"), /^Error: .*request failed \(503\)$/);
-    await assert.rejects(r.getItem("conversation-5310"), /request failed \(503\)/);
+    await assert.rejects(r.getItem("journal-9"), /^Error: bee journals get exited 1: Request failed with status 503$/);
+    await assert.rejects(r.getItem("conversation-5310"), /^Error: bee conversations get exited 1: Request failed with status 503$/);
     s.p.setWorld((w) => { w.fail = null; });
 
     // One still waiting for a destination is read from the router's own copy when Bee won't hand it over.
@@ -1609,9 +1609,17 @@ test("when Bee can't be read, it is said why, and it clears by itself", async ()
     s.p.setWorld((w) => { w.fail = "login"; });
     await r.once();
     assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.title]), [["bee", "the Bee login has expired"]]);
+    assert.equal(r.problems().bee.body.split("\n")[0], 'The router can\'t read Bee: bee conversations list exited 1: Not logged in. Run "bee login" first.');
     s.p.setWorld((w) => { w.fail = "down"; });
     await r.once();
     assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.title]), [["bee", "Bee isn't answering"]]);
+    // Bee's servers answer with an error page. What is said, here and in the log, is the reason's
+    // first line: not the page, and not the usage text the CLI prints after it.
+    s.p.setWorld((w) => { w.fail = "Request failed: 502\n<html>\n<head><title>502 Bad Gateway</title></head>\n</html>"; });
+    await r.once();
+    assert.equal(r.problems().bee.body.split("\n")[0], "The router couldn't list Bee conversations: bee conversations list exited 1: Request failed: 502");
+    for (const said of [r.problems().bee.body, r.LOG.join("\n")]) assert.doesNotMatch(said, /<html>|<head>|--json|--limit|List conversations/);
+    assert.ok(r.LOG.some((l) => l.endsWith("sweep failed: bee conversations list exited 1: Request failed: 502")), r.LOG.slice(-3).join(" | "));
     s.p.setWorld((w) => { w.fail = null; });
     await r.once();
     assert.deepEqual(r.snapshot().status.problems, []);

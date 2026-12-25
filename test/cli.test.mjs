@@ -323,7 +323,7 @@ test("send delivers one Bee conversation by hand", async () => {
     assert.equal((await cli(["send", "abc"], { cwd: p.dir })).code, 2);
     const gone = await cli(["send", "99999"], { cwd: p.dir });
     assert.equal(gone.code, 1);
-    assert.match(gone.err, /Conversation not found/);
+    assert.equal(gone.err.trim(), "bee-router: bee conversations get exited 1: Conversation not found", "the reason, without the usage text the CLI prints after it");
   } finally { await hook.close(); p.cleanup(); }
 });
 

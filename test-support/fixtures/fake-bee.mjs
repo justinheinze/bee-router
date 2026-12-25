@@ -4,11 +4,16 @@
 //   node fake-bee.mjs --world world.json conversations list --limit 20 --json
 //
 // world.json: { timezone, conversations: [full conversation objects], todos, journals,
-//               daily_summaries, facts, clusters, fail: "login" | "down" | null, failOnly: "todos" | … | null,
-//               streamExit: code | null }
+//               daily_summaries, facts, clusters,
+//               fail: "login" | "down" | any other reason, word for word | null, failOnly: "todos" | … | null,
+//               streamExit: code | null, log: file each call is written to }
 // Everything is made up. Nothing here talks to Bee.
+//
+// It fails the way the real CLI does (0.9.0, watched against a made-up server): the reason on
+// stderr, then how the command is used on stdout (its usage lines, a blank line, what the command
+// is for), and exit code 1. So a caller that reads answers from stdout is handed the usage text.
 
-import { readFileSync, appendFileSync } from "node:fs";
+import { readFileSync, appendFileSync, writeSync } from "node:fs";
 
 const argv = process.argv.slice(2);
 let worldPath = process.env.FAKE_BEE_WORLD ?? null;
@@ -19,10 +24,14 @@ const out = (v) => { process.stdout.write(JSON.stringify(v) + "\n"); };
 const w = world();
 if (w.log) appendFileSync(w.log, argv.join(" ") + "\n");
 
-if (w.fail === "login" && argv[0] !== "stream") { process.stderr.write("Error: Not logged in. Run `bee login`.\n"); process.exit(1); }
-if (w.fail === "down" && argv[0] !== "stream") { process.stderr.write("Error: request failed (503)\n"); process.exit(1); }
+const usage = (group) => `bee ${group} list [--limit N] [--cursor <cursor>] [--json]\nbee ${group} get <id> [--json]\n\nList ${group}.\n`;
+/** Fails as the real CLI does: the reason on stderr, the usage on stdout, exit code 1. */
+const fail = (reason, group = argv[0]) => { writeSync(2, `${reason}\n`); writeSync(1, usage(group)); process.exit(1); };
+const REASONS = { login: 'Not logged in. Run "bee login" first.', down: "Request failed with status 503" };
+
+if (w.fail && argv[0] !== "stream") fail(REASONS[w.fail] ?? w.fail);
 // failOnly: "todos" makes that one group of commands fail, and leaves the rest working.
-if (w.failOnly && argv[0] === w.failOnly) { process.stderr.write("Error: request failed (500)\n"); process.exit(1); }
+if (w.failOnly && argv[0] === w.failOnly) fail("Request failed with status 500");
 
 const page = (items, key) => {
   const limit = Number(flag("--limit") ?? 20);
@@ -33,8 +42,7 @@ const page = (items, key) => {
 const summaryOf = ({ transcriptions, suggested_links, ...rest }) => ({ ...rest, utterances_count: (transcriptions ?? []).reduce((n, t) => n + (t.utterances?.length ?? 0), 0) });
 const timezone = w.timezone ?? "America/Chicago";
 const byId = (items, id) => (items ?? []).find((x) => String(x.id) === String(id));
-// The Bee CLI says what is missing in one line, prints how the command is used, and exits 1.
-const missing = (what, group) => { process.stderr.write(`${what} not found\nbee ${group} list [--limit N] [--cursor <cursor>] [--json]\nbee ${group} get <id> [--json]\n`); process.exit(1); };
+const missing = (what, group) => fail(`${what} not found`, group);
 
 const [group, verb, arg] = argv;
 if (group === "conversations" && verb === "list") {
