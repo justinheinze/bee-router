@@ -1,0 +1,157 @@
+// The console: a web page served by the router itself, showing what is happening and letting you
+// steer it (send a conversation again, pause, edit the rules). No dependencies.
+//
+// It has no sign-in, so it listens on this machine only (127.0.0.1) unless console.host says
+// otherwise; reach it from elsewhere over a private network (Tailscale, an SSH tunnel).
+//
+//   - The Host header must be the console's own, which stops DNS rebinding.
+//   - A change needs the X-Bee-Console header and a JSON body, which a page on another site can't
+//     send without the browser first asking, and the console never answers that question with yes.
+//   - It never serves a destination's settings: no addresses, no headers, no secrets.
+//   - The page's script runs under a one-time nonce, so text from a conversation can't run as code.
+
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const MANIFEST = JSON.stringify({
+  name: "Bee Router", short_name: "Bee Router", start_url: "/", display: "standalone",
+  background_color: "#1b1b1a", theme_color: "#1b1b1a",
+  icons: [
+    { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+  ],
+});
+
+const csp = (nonce) => [
+  "default-src 'none'",
+  `script-src 'nonce-${nonce}'`,
+  `style-src 'nonce-${nonce}'`,
+  "style-src-attr 'unsafe-inline'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+/**
+ * router: what createRouter() returns.
+ * Returns the HTTP server; `server.ready` resolves with the port once it is listening.
+ */
+export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHosts = [], pagePath = join(HERE, "console.html") } = {}) {
+  // allowHosts: other names it is reached by, e.g. through `tailscale serve` ("box.tailnet.ts.net").
+  const allowed = new Set(allowHosts.map((h) => String(h).toLowerCase()));
+  const allow = (p) => { for (const h of ["127.0.0.1", "localhost", "[::1]", host]) allowed.add(`${h}:${p}`.toLowerCase()); };
+  allow(port);
+
+  const server = createServer(async (req, res) => {
+    const headers = (type) => ({
+      "Content-Type": type,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Cross-Origin-Resource-Policy": "same-origin",
+    });
+    const send = (code, body, type = "application/json") => {
+      res.writeHead(code, headers(type));
+      res.end(type === "application/json" ? JSON.stringify(body) : body);
+    };
+    if (!allowed.has(String(req.headers.host ?? "").toLowerCase())) return send(403, { error: "Wrong host" });
+
+    let url;
+    try { url = new URL(req.url, "http://x"); } catch { return send(400, { error: "Bad request" }); }
+    const path = url.pathname;
+    try {
+      if (req.method === "GET" || req.method === "HEAD") {
+        if (path === "/") {
+          const nonce = randomBytes(16).toString("base64");
+          const page = readFileSync(pagePath, "utf8").replaceAll("__NONCE__", nonce);
+          res.writeHead(200, { ...headers("text/html; charset=utf-8"), "Content-Security-Policy": csp(nonce) });
+          return res.end(req.method === "HEAD" ? undefined : page);
+        }
+        if (/^\/icons\/icon-(180|192|512)\.png$/.test(path)) {
+          res.writeHead(200, { ...headers("image/png"), "Cache-Control": "max-age=86400" });
+          return res.end(readFileSync(join(HERE, path)));
+        }
+        if (path === "/manifest.webmanifest") return send(200, MANIFEST, "application/manifest+json");
+        if (path === "/api/status") return send(200, router.snapshot());
+        if (path === "/api/config") return send(200, router.config());
+        if (path === "/api/bee/locations") return send(200, { clusters: await router.getBeeLocations() });
+        const conv = path.match(/^\/api\/conversation\/(\d{1,20})$/);
+        if (conv) return send(200, await router.getConversation(conv[1]));
+        return send(404, { error: "Not found" });
+      }
+
+      if (req.method !== "POST" && req.method !== "PUT") return send(405, { error: "Not allowed" });
+      if (req.headers["x-bee-console"] !== "1" || !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
+        return send(403, { error: "Not from the console" });
+      }
+      const origin = req.headers.origin;
+      if (origin && !allowed.has(String(origin).replace(/^https?:\/\//i, "").toLowerCase())) return send(403, { error: "Wrong origin" });
+      const body = await readBody(req);
+
+      if (req.method === "PUT" && path === "/api/config") return send(200, router.updateConfig(body));
+      if (req.method !== "POST") return send(404, { error: "Not found" });
+      if (path === "/api/sweep") { router.sweep(); return send(200, { ok: true }); }
+      if (path === "/api/retry") { router.retry(String(body.destination ?? ""), String(body.key ?? "")); return send(200, { ok: true }); }
+      if (path === "/api/dismiss") { router.dismiss(String(body.key ?? "")); return send(200, { ok: true }); }
+      if (path === "/api/resend") {
+        await router.resend(String(body.id ?? ""), String(body.route ?? ""), body.kind ?? null);
+        return send(200, { ok: true });
+      }
+      if (path === "/api/override") return send(200, { ok: true, override: router.setOverride(body) });
+      if (path === "/api/check") return send(200, await router.checkDestinations({ ping: true }));
+      if (path === "/api/alert-test") return send(200, await router.alertTest());
+      return send(404, { error: "Not found" });
+    } catch (e) {
+      if (e?.tooLarge) {
+        res.writeHead(413, { ...headers("application/json"), Connection: "close" });
+        return res.end(JSON.stringify({ error: "Too large" }), () => req.destroy());
+      }
+      return send(400, { error: String(e?.message ?? e).slice(0, 600) });
+    }
+  });
+
+  server.ready = new Promise((resolve) => {
+    server.on("error", (e) => {
+      router.log(e.code === "EADDRINUSE"
+        ? `the console couldn't start: port ${port} is in use. Set "console": { "port": … } to another, or stop what is using it`
+        : `the console couldn't start on ${host}:${port}: ${e.message}`);
+      resolve(null);
+    });
+    server.listen(port, host, () => {
+      const actual = server.address()?.port ?? port;
+      allow(actual);
+      router.log(`console at http://${host === "127.0.0.1" ? "localhost" : host}:${actual}`);
+      resolve(actual);
+    });
+  });
+  return server;
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0, data = "", over = false;
+    req.on("data", (d) => {
+      if (over) return;
+      size += d.length;
+      if (size > 256 * 1024) { over = true; data = ""; reject(Object.assign(new Error("Too large"), { tooLarge: true })); return; }
+      data += d;
+    });
+    req.on("end", () => {
+      if (over) return;
+      try {
+        const v = data ? JSON.parse(data) : {};
+        if (v == null || typeof v !== "object" || Array.isArray(v)) throw new Error("Not an object");
+        resolve(v);
+      } catch { reject(new Error("Not JSON")); }
+    });
+    req.on("error", reject);
+  });
+}

@@ -1,0 +1,13 @@
+{
+  "type": "fact",
+  "item": {
+    "id": 401,
+    "text": "Dana Ruiz runs operations at Northwind Logistics",
+    "tags": [
+      "people",
+      "work"
+    ],
+    "confirmed": true,
+    "created_at": 1802017080000
+  }
+}

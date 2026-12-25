@@ -1,0 +1,172 @@
+{
+  "$comment": "Two lives, two places. Work conversations become Google Docs; personal ones go to Hermes Agent and a private archive. Claude Code sorts what no rule places, from Bee's summary only.",
+  "about": "Write a sentence or two about yourself here, so the classifier can tell your work from the rest: what you do, who you work with, who is family.",
+  "destinations": {
+    "drive": {
+      "type": "webhook",
+      "url": "${DRIVE_WEBAPP_URL}",
+      "body": {
+        "token": "${DRIVE_TOKEN}",
+        "id": "{{id}}",
+        "title": "{{doc.title}}",
+        "blocks": "{{doc.blocks}}",
+        "subfolder": "{{doc.subfolder}}",
+        "force": "{{resend}}"
+      },
+      "response": {
+        "ok": "ok",
+        "error": "error",
+        "link": "url"
+      },
+      "check": {
+        "body": {
+          "ping": true,
+          "token": "${DRIVE_TOKEN}"
+        },
+        "detail": "folder"
+      }
+    },
+    "hermes": {
+      "type": "hermes",
+      "url": "http://127.0.0.1:8644/webhooks/bee",
+      "secret": "${HERMES_WEBHOOK_SECRET}"
+    },
+    "archive": {
+      "type": "file",
+      "dir": "archive/Personal"
+    },
+    "phone": {
+      "type": "webhook",
+      "url": "https://ntfy.sh/${NTFY_TOPIC}",
+      "headers": {
+        "Title": "bee-router: {{title}}",
+        "Tags": "warning"
+      },
+      "body": "{{body}}",
+      "resolve": {
+        "headers": {
+          "Title": "bee-router: fixed",
+          "Tags": "white_check_mark"
+        },
+        "body": "{{title}}"
+      }
+    }
+  },
+  "routes": {
+    "Work": {
+      "to": "drive",
+      "description": "Customers, prospects, colleagues, the product: anything about the job."
+    },
+    "Personal": {
+      "to": [
+        "hermes",
+        "archive"
+      ],
+      "description": "Family, friends, home, health, money, errands, ideas of my own."
+    }
+  },
+  "kinds": {
+    "prospect": {
+      "label": "Prospect / Lead",
+      "titlePrefix": "Prospect · ",
+      "heading": "Prospect & Context",
+      "noteLabel": "For the assistant",
+      "note": "Treat this as a sales lead: who they are, what they need, and the follow-up I owe them."
+    },
+    "memo": {
+      "label": "Quick voice memo"
+    }
+  },
+  "rules": {
+    "minWords": 25,
+    "tags": [
+      {
+        "phrases": [
+          "off the record",
+          "bee skip"
+        ],
+        "skip": true
+      },
+      {
+        "phrases": [
+          "bee prospect",
+          "bee lead"
+        ],
+        "route": "Work",
+        "kind": "prospect"
+      },
+      {
+        "phrases": [
+          "bee work"
+        ],
+        "route": "Work"
+      },
+      {
+        "phrases": [
+          "bee remind me",
+          "bee memo"
+        ],
+        "route": "Personal",
+        "kind": "memo"
+      },
+      {
+        "phrases": [
+          "bee personal"
+        ],
+        "route": "Personal"
+      }
+    ],
+    "schedules": [
+      {
+        "name": "Trade Expo 2027",
+        "route": "Work",
+        "kind": "prospect",
+        "from": "2027-02-07",
+        "to": "2027-02-09",
+        "hours": "09:00-17:00",
+        "timeZone": "America/New_York",
+        "near": {
+          "lat": 42.1015,
+          "lng": -72.5898,
+          "radiusMeters": 800
+        }
+      }
+    ],
+    "places": [
+      {
+        "name": "Home",
+        "lat": 42.12,
+        "lng": -72.55,
+        "radiusMeters": 150,
+        "route": "Personal",
+        "mode": "hint"
+      }
+    ],
+    "classifier": {
+      "type": "claude-cli",
+      "model": "sonnet"
+    },
+    "fallback": "Personal"
+  },
+  "alerts": {
+    "to": "phone",
+    "afterMinutes": 30
+  },
+  "console": {
+    "quick": [
+      {
+        "label": "Work",
+        "route": "Work"
+      },
+      {
+        "label": "Prospects",
+        "route": "Work",
+        "kind": "prospect"
+      },
+      {
+        "label": "Personal",
+        "route": "Personal"
+      }
+    ]
+  }
+}

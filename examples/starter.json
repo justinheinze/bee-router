@@ -1,0 +1,9 @@
+{
+  "$comment": "Every conversation becomes a Markdown file in a folder. The simplest start.",
+  "destinations": {
+    "notes": {
+      "type": "file",
+      "dir": "~/bee-notes"
+    }
+  }
+}

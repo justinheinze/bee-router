@@ -1,0 +1,21 @@
+{
+  "$comment": "An Obsidian vault (or any notes folder): conversations, voice notes, todos and daily summaries as notes, one folder per type.",
+  "destinations": {
+    "vault": {
+      "type": "file",
+      "dir": "~/Obsidian/Bee",
+      "subfolder": "{{type}}"
+    }
+  },
+  "routes": {
+    "Vault": {
+      "to": "vault",
+      "on": [
+        "conversation",
+        "journal",
+        "todo",
+        "daily"
+      ]
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "type": "journal",
+  "item": {
+    "id": 201,
+    "text": "note to self the pilot call should include someone from support so the dispatchers hear how onboarding works",
+    "state": "PROCESSED",
+    "created_at": 1802018400000,
+    "ai_response": {
+      "cleaned_up_text": "Note to self: the pilot call should include someone from support, so the dispatchers hear how onboarding works.",
+      "message": "Noted.",
+      "follow_up": "Who from support should join?",
+      "todos": [
+        "Invite someone from support to the pilot call"
+      ]
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "type": "daily",
+  "item": {
+    "id": 301,
+    "date_time": 1802066399999,
+    "created_at": 1802069999999,
+    "short_summary": "A day at the expo: four booth conversations and a pilot in sight.",
+    "summary": "Spent the day at the expo.\n\n- Northwind Logistics wants pricing by Friday and a March pilot\n- Two other booth chats worth a follow-up\n- Dinner with the team",
+    "conversations_count": 6,
+    "locations": [
+      {
+        "address": "Riverside Convention Center, 100 Harbor Way, Springfield"
+      }
+    ],
+    "email_summary": null,
+    "calendar_summary": null
+  }
+}

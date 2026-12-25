@@ -1,0 +1,79 @@
+{
+  "conversation": {
+    "id": 9001,
+    "start_time": 1802016600000,
+    "end_time": 1802016960000,
+    "device_type": "Bee",
+    "state": "COMPLETED",
+    "short_summary": "Booth chat with Northwind Logistics about a dispatcher pilot",
+    "summary": "Dana Ruiz, head of operations at Northwind Logistics, wants one shared notes system for about forty dispatchers.\n\n- Asked for pricing for forty seats by Friday\n- Wants to run a pilot in March\n- Her VP decides next week",
+    "created_at": 1802016600000,
+    "updated_at": 1802017020000,
+    "primary_location": {
+      "address": "Riverside Convention Center, 100 Harbor Way, Springfield",
+      "latitude": 42.1015,
+      "longitude": -72.5898,
+      "created_at": 1802016600000
+    },
+    "transcriptions": [
+      {
+        "id": 1,
+        "realtime": false,
+        "utterances": [
+          {
+            "id": 1,
+            "realtime": false,
+            "start": null,
+            "end": null,
+            "spoken_at": 1802016608000,
+            "text": "Hey, thanks for stopping by the booth. What brings you over?",
+            "speaker": "Sam",
+            "created_at": 1802016600000
+          },
+          {
+            "id": 2,
+            "realtime": false,
+            "start": null,
+            "end": null,
+            "spoken_at": 1802016616000,
+            "text": "Hi, I'm Dana Ruiz, I run operations at Northwind Logistics. We have about forty dispatchers and our notes are a mess across three tools.",
+            "speaker": "Unknown",
+            "created_at": 1802016600000
+          },
+          {
+            "id": 3,
+            "realtime": false,
+            "start": null,
+            "end": null,
+            "spoken_at": 1802016624000,
+            "text": "Got it. So you'd want everyone on one shared system, with action items pulled out of the calls?",
+            "speaker": "Sam",
+            "created_at": 1802016600000
+          },
+          {
+            "id": 4,
+            "realtime": false,
+            "start": null,
+            "end": null,
+            "spoken_at": 1802016632000,
+            "text": "Exactly. If you can send me pricing for forty seats by Friday, I can take it to my VP next week. We're also looking at a pilot in March.",
+            "speaker": "Unknown",
+            "created_at": 1802016600000
+          },
+          {
+            "id": 5,
+            "realtime": false,
+            "start": null,
+            "end": null,
+            "spoken_at": 1802016640000,
+            "text": "Perfect. I'll send pricing by Friday and set up a pilot call for early March. Great to meet you, Dana.",
+            "speaker": "Sam",
+            "created_at": 1802016600000
+          }
+        ]
+      }
+    ],
+    "suggested_links": []
+  },
+  "timezone": "America/Chicago"
+}

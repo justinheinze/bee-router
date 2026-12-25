@@ -1,0 +1,1582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bee Router</title>
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bee Router">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1b1a" media="(prefers-color-scheme: dark)">
+<style nonce="__NONCE__">
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --sunken: #f2f1ed; --line: #e6e5e1; --line-2: #d3d2cc;
+    --text: #1d1d1b; --muted: #686661; --faint: #a3a19a;
+    --accent: #c8891a; --ok: #2a7d47; --warn: #8a5a0b; --bad: #b83a27;
+    --s0: #3565c8; --s1: #7450c8; --s2: #0f7a7a; --s3: #b53f80;
+    --r: 12px; --r-sm: 8px; --tap: 34px; --pad: 20px;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1b1a; --panel: #242423; --sunken: #1e1e1d; --line: #34332f; --line-2: #47463f;
+      --text: #ecebe7; --muted: #a5a39c; --faint: #6d6b65;
+      --accent: #dfa03a; --ok: #5cbf7c; --warn: #e3ad55; --bad: #ee7e6a;
+      --s0: #86aaf8; --s1: #b7a1fb; --s2: #5cc4c4; --s3: #ee8dc0; }
+  }
+  @media (pointer: coarse) { :root { --tap: 44px; } }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; scrollbar-color: var(--line-2) transparent; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; caret-color: var(--accent); accent-color: var(--accent); }
+  ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  a { color: var(--s0); text-decoration: none; text-underline-offset: 2px; }
+  a:hover { text-decoration: underline; }
+  h1, h2, h3, p { margin: 0; }
+  code { font: 0.92em ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--sunken); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+  .ic { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---- frame */
+  .app { max-width: 880px; margin: 0 auto; padding: 0 max(var(--pad), env(safe-area-inset-right)) 72px max(var(--pad), env(safe-area-inset-left)); }
+  .top { display: flex; align-items: center; gap: 18px; padding: calc(env(safe-area-inset-top) + 18px) 0 18px; }
+  .brand { display: flex; align-items: center; gap: 8px; color: inherit; }
+  .brand:hover { text-decoration: none; }
+  .brand h1 { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
+  .hex { width: 18px; height: 18px; background: var(--accent); clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0 50%); }
+  .tabs { display: flex; gap: 2px; }
+  .tabs a { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; border-radius: var(--r-sm); color: var(--muted); font-size: 14px; font-weight: 500; }
+  .tabs a:hover { color: var(--text); text-decoration: none; }
+  .tabs a[aria-current] { color: var(--text); background: color-mix(in srgb, var(--text) 7%, transparent); font-weight: 600; }
+  .tabs .ic { display: none; }
+  .health { margin-left: auto; display: flex; align-items: center; min-width: 0; overflow: hidden; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .health-s::before { content: "·"; margin: 0 6px; }
+  .dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--faint); }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--accent); }
+  .dot.bad { background: var(--bad); }
+  main > section > :first-child { margin-top: 0; }
+
+  /* ---- controls */
+  button { font: inherit; font-size: 14px; font-weight: 500; line-height: 1.1; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--tap); padding: 0 14px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--panel); color: var(--text); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background-color 0.15s ease-out, border-color 0.15s ease-out, color 0.15s ease-out; }
+  button:hover { border-color: var(--faint); }
+  button:active { background: var(--sunken); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.primary { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+  button.primary:active { background: color-mix(in srgb, var(--text) 82%, var(--bg)); }
+  button.link { border-color: transparent; background: none; color: var(--muted); padding: 0 8px; }
+  button.link:hover { color: var(--text); }
+  button.danger:hover { color: var(--bad); }
+  button.armed { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); color: var(--text); }
+  button.armed.danger { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--panel)); color: var(--bad); }
+  #checkNow .ic { font-size: 16px; }
+  #checkNow.busy .ic { animation: turn 0.8s cubic-bezier(0.3, 0, 0.2, 1) infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+
+  input, select, textarea { font: inherit; width: 100%; min-height: var(--tap); padding: 6px 10px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--sunken); color: var(--text); }
+  input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+  input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+  select { appearance: none; padding-right: 30px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888780' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; background-size: 14px; }
+  textarea { min-height: 96px; resize: vertical; line-height: 1.45; }
+  input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; flex: none; margin: 0; padding: 0; }
+  input[type="search"] { -webkit-appearance: none; appearance: none; }
+  @media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
+  .field { display: block; min-width: 0; font-size: 13px; font-weight: 550; }
+  .field > input, .field > select, .field > textarea { margin-top: 5px; font-weight: 400; }
+  .field.wide { grid-column: 1 / -1; }
+  .hint { font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 5px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 16px; }
+  .check { display: flex; align-items: center; gap: 10px; min-height: var(--tap); margin-top: 12px; cursor: pointer; font-size: 14px; }
+  .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+  .actions.start { justify-content: flex-start; }
+  .msg { flex: 1 1 220px; min-width: 0; font-size: 13px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+  .msg:empty { display: none; }
+  .msg.err { color: var(--bad); }
+  .msg.ok { color: var(--ok); }
+  .actions.start .msg { margin: 0 0 0 4px; }
+
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); margin-bottom: 16px; }
+  .seg a { display: flex; align-items: center; justify-content: center; min-height: calc(var(--tap) - 4px); padding: 0 16px; border-radius: 7px; color: var(--muted); font-size: 14px; font-weight: 500; }
+  .seg a:hover { color: var(--text); text-decoration: none; }
+  .seg a[aria-current] { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.1), 0 0 0 1px var(--line); }
+
+  /* ---- surfaces */
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+  .card.pad { padding: 16px; }
+  .list { overflow: hidden; }
+  .intro { color: var(--muted); font-size: 14px; max-width: 68ch; margin-bottom: 14px; }
+  .stack > * + * { margin-top: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.5; padding: 0 8px; border-radius: 999px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; background: color-mix(in srgb, var(--text) 8%, transparent); }
+  .chip.route { color: color-mix(in srgb, var(--c) 82%, var(--text)); background: color-mix(in srgb, var(--c) 13%, transparent); }
+  .chip.kind { color: color-mix(in srgb, var(--accent) 62%, var(--text)); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .badge { font-size: 12px; font-weight: 600; line-height: 1.5; padding: 0 8px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); }
+  .badge.live { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+  .badge.soon { color: color-mix(in srgb, var(--accent) 62%, var(--text)); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+
+  .notice { display: flex; align-items: center; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; padding: 12px 14px; margin-bottom: 10px; border-radius: var(--r); font-size: 14px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+  .notice > div { min-width: 0; overflow-wrap: anywhere; }
+  .notice b { font-weight: 650; }
+  .notice p { color: color-mix(in srgb, var(--text) 78%, var(--accent)); margin-top: 1px; }
+  .notice.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--panel)); }
+  .notice.bad p { color: color-mix(in srgb, var(--text) 78%, var(--bad)); }
+  .notice a { font-weight: 600; white-space: nowrap; }
+
+  /* ---- activity: what happens to new conversations */
+  .routing { padding: 14px 16px; margin-bottom: 14px; }
+  .routing h2 { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+  .routing .sub { color: var(--muted); font-size: 13.5px; margin-top: 1px; }
+  .ov-pick { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-top: 12px; }
+  .ov-label { font-size: 13.5px; color: var(--muted); }
+  .ov-dests { display: flex; gap: 8px; flex-wrap: wrap; }
+  .ov-for { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); }
+  .ov-for select { width: auto; background-color: var(--panel); }
+  .routing.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .routing.on .sub { color: color-mix(in srgb, var(--text) 74%, var(--accent)); }
+  .routing.on .ov-live { display: flex; gap: 8px; }
+  .routing.on button { background: var(--panel); }
+
+  .needs { margin-bottom: 14px; }
+  .needs h2 { font-size: 15px; font-weight: 650; padding: 12px 16px 2px; }
+  .need { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px 12px; border-top: 1px solid var(--line); }
+  .needs h2 + .need { border-top: 0; }
+  .need > div { min-width: 0; }
+  .need .t { font-weight: 500; overflow-wrap: anywhere; }
+  .need .sub { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .need .sub .chip { margin-right: 4px; }
+
+  .tools { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 20px 0 0; }
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pill { min-height: calc(var(--tap) - 4px); padding: 0 12px; border-radius: 999px; font-size: 13.5px; color: var(--muted); background: none; white-space: nowrap; }
+  .pill i { font-style: normal; font-variant-numeric: tabular-nums; opacity: 0.75; }
+  .pill.on { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+  .search { flex: none; width: 230px; background-color: var(--panel); }
+
+  .day-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin: 22px 4px 8px; font-size: 15px; font-weight: 650; }
+  .day-h span { font-size: 13px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .item { border-top: 1px solid var(--line); }
+  .item:first-child { border-top: 0; }
+  .item-head { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 2px 14px; align-items: start; padding: 12px 16px; cursor: pointer; }
+  .item-time { grid-area: 1 / 1; padding-top: 1px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .item-time small { display: block; font-size: 12px; }
+  .item-main { grid-area: 1 / 2; min-width: 0; }
+  .item-side { grid-area: 1 / 3; display: flex; align-items: center; gap: 8px; padding-top: 1px; font-size: 13px; white-space: nowrap; }
+  .item-side .ic { font-size: 16px; color: var(--faint); transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .item.open .item-side .ic { transform: rotate(180deg); }
+  .item-title { display: inline; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; font-size: 15px; font-weight: 500; line-height: 1.4; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .item-title:active { background: none; }
+  .item-meta { margin-top: 4px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .item-meta .chip { margin-right: 4px; }
+  .item-result { display: flex; gap: 6px; margin-top: 5px; font-size: 14px; overflow-wrap: anywhere; }
+  .item-result > span { min-width: 0; }
+  .item-result .ic { font-size: 15px; margin-top: 3px; color: var(--faint); }
+  .item-result b { font-weight: 600; margin-right: 3px; }
+  .item-result.quiet { color: var(--muted); }
+  .item-result.warn { color: var(--warn); }
+  .item-result.bad { color: var(--bad); }
+  .item-result.warn .ic, .item-result.bad .ic { color: inherit; }
+  .item.skipped .item-title { font-weight: 400; color: var(--muted); }
+  .st.muted { color: var(--muted); }
+  .st.warn { color: var(--warn); }
+  .st.bad { color: var(--bad); font-weight: 550; }
+  @media (hover: hover) {
+    .item-head:hover { background: color-mix(in srgb, var(--text) 3%, transparent); }
+    .item-head:hover .item-side .ic { color: var(--muted); }
+  }
+
+  .drawer { padding: 2px 16px 16px 106px; font-size: 14px; }
+  .drawer .facts { color: var(--muted); font-size: 13px; margin-bottom: 10px; overflow-wrap: anywhere; }
+  .summary { max-width: 70ch; overflow-wrap: anywhere; }
+  .summary h3 { font-size: 14px; font-weight: 650; margin: 12px 0 4px; }
+  .summary h3:first-child { margin-top: 0; }
+  .summary p { margin: 0 0 6px; }
+  .summary ul { margin: 0 0 8px; padding-left: 20px; }
+  .summary li { margin-bottom: 2px; }
+  .drawer .toggle { margin: 4px 0 0 -8px; }
+  .transcript { max-height: 320px; overflow: auto; overscroll-behavior: contain; margin-top: 4px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--sunken); font-size: 13.5px; scrollbar-width: thin; overflow-wrap: anywhere; }
+  .transcript p { margin: 0 0 6px; }
+  .transcript p:last-child { margin: 0; }
+  .transcript b { font-weight: 600; }
+  .transcript .unk { color: var(--muted); }
+  .went { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  .facts + .went { margin-top: 0; padding-top: 0; border-top: 0; }
+  .went p { margin: 0 0 3px; overflow-wrap: anywhere; }
+  .went p:last-child { margin: 0; }
+  .went b { color: var(--text); font-weight: 600; margin-right: 6px; }
+  .sendto { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .sendto > span { font-size: 13px; color: var(--muted); margin-right: 2px; }
+  .sendto .as { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; color: var(--muted); }
+  .sendto .as select { width: auto; max-width: 220px; background-color: var(--panel); }
+
+  .empty { padding: 34px 20px; text-align: center; color: var(--muted); }
+  .empty b { display: block; color: var(--text); font-weight: 650; margin-bottom: 4px; }
+  .empty p { max-width: 46ch; margin: 0 auto; }
+  .empty button { margin-top: 12px; }
+  .skel { padding: 16px; border-top: 1px solid var(--line); }
+  .skel:first-child { border-top: 0; }
+  .skel i { display: block; height: 11px; border-radius: 6px; background: var(--line); }
+  .skel i + i { margin-top: 9px; width: 46%; }
+
+  /* ---- digest */
+  .lede { font-size: 15px; max-width: 68ch; }
+  .lede b { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .dg { padding: 11px 16px; border-top: 1px solid var(--line); }
+  .dg:first-child { border-top: 0; }
+  .dg-t { font-weight: 500; overflow-wrap: anywhere; }
+  .dg-t .chip { margin-right: 4px; position: relative; top: -1px; }
+  .dg-when { color: var(--muted); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dg .item-result { margin-top: 3px; }
+  .dg-skipped { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+
+  /* ---- rules and settings */
+  .entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 10px; padding: 8px 8px 12px 16px; border-top: 1px solid var(--line); }
+  .entry:first-child { border-top: 0; }
+  .entry-t { font-weight: 600; display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-height: var(--tap); min-width: 0; overflow-wrap: anywhere; }
+  .entry-m { grid-column: 1 / -1; padding-right: 8px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .entry-m .chip { margin-right: 4px; }
+  .entry-a { display: flex; }
+  .entry.pick { padding: 10px 16px; }
+  .entry.pick .entry-t { min-height: 0; }
+  .entry.pick .entry-a { grid-row: span 2; }
+  #tagList:empty::before { content: "No tags yet. Add one to say out loud where a conversation goes."; display: block; color: var(--muted); font-size: 14px; }
+  .tagrow { display: grid; grid-template-columns: minmax(0, 1fr) 250px auto; gap: 10px; align-items: end; padding: 10px 0; }
+  .tagrow:first-child { padding-top: 0; }
+  .tagrow + .tagrow { border-top: 1px solid var(--line); }
+  .tagrow + .tagrow .field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; max-width: 430px; margin-top: 5px; }
+  .days .pill { padding: 0; }
+  .order { color: var(--muted); font-size: 13px; max-width: 70ch; margin-top: 16px; }
+  .dst { padding: 11px 16px 13px; border-top: 1px solid var(--line); }
+  .dst:first-child { border-top: 0; }
+  .dst-t { display: flex; align-items: baseline; gap: 2px 10px; flex-wrap: wrap; font-weight: 600; overflow-wrap: anywhere; }
+  .dst-t span { color: var(--muted); font-size: 13px; font-weight: 400; }
+  .dst-s { display: flex; align-items: baseline; font-size: 14px; margin-top: 4px; overflow-wrap: anywhere; }
+  .dst-s .dot { transform: translateY(-1px); }
+  .dst-u { margin-top: 6px; color: var(--muted); font-size: 13px; }
+  .dst-u .chip, .dst-u .badge { margin-left: 4px; }
+  pre.log { margin: 0; padding: 14px 16px; max-height: 70vh; overflow: auto; font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); scrollbar-width: thin; }
+  pre.log time { color: color-mix(in srgb, var(--muted) 78%, var(--panel)); }
+  pre.log span { color: var(--text); }
+  pre.log .e { color: var(--bad); }
+  pre.log .d { color: var(--ok); }
+
+  .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 30; translate: -50% 0; max-width: min(92vw, 460px); padding: 10px 14px; border-radius: 10px; background: var(--text); color: var(--bg); font-size: 14px; overflow-wrap: anywhere; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); animation: rise 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+
+  /* ---- phone: tabs move to the bottom, rows stack */
+  @media (max-width: 719px) {
+    :root { --pad: 14px; }
+    .app { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+    .top { position: sticky; top: 0; z-index: 10; gap: 10px; margin: 0 calc(var(--pad) * -1) 12px; padding: calc(env(safe-area-inset-top) + 8px) var(--pad) 8px; background: var(--bg); border-bottom: 1px solid transparent; transition: border-color 0.15s ease-out; }
+    .top.scrolled { border-bottom-color: var(--line); }
+    .health-s { display: none; }
+    #checkNow { width: var(--tap); padding: 0; border-color: transparent; background: none; color: var(--muted); }
+    #checkNow span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    #checkNow .ic { font-size: 20px; }
+    .tabs { position: fixed; inset: auto 0 0 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; padding: 5px max(6px, env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); background: var(--panel); border-top: 1px solid var(--line); }
+    @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+      .tabs { background: color-mix(in srgb, var(--panel) 86%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(16px); backdrop-filter: saturate(1.6) blur(16px); }
+    }
+    .tabs a { flex-direction: column; gap: 3px; min-height: 48px; padding: 0; font-size: 11px; border-radius: 10px; }
+    .tabs a[aria-current] { background: none; }
+    .tabs .ic { display: block; font-size: 23px; }
+    .tabs a[aria-current] .ic { stroke-width: 2.1; }
+    .seg { display: flex; }
+    .seg a { flex: 1; padding: 0 8px; }
+    .ov-dests { width: 100%; order: 3; }
+    .ov-dests button { flex: 1 1 auto; padding: 0 10px; }
+    .ov-for { margin-left: auto; }
+    .routing.on .ov-live { width: 100%; }
+    .routing.on .ov-live button { flex: 1; }
+    .need { align-items: flex-start; }
+    .tools { display: block; }
+    .pills { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(var(--pad) * -1); padding: 2px var(--pad); scrollbar-width: none; }
+    .pills::-webkit-scrollbar { display: none; }
+    .search { width: 100%; margin-top: 10px; }
+    .item-head { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 12px 14px; }
+    .item-time small { display: inline; font-size: inherit; }
+    .item-time small::before { content: " · "; }
+    .item-main { grid-area: 2 / 1 / 3 / 3; }
+    .item-side { grid-area: 1 / 2; }
+    .drawer { padding: 0 14px 14px; }
+    .sendto > span { width: 100%; }
+    .sendto button { flex: 1 1 auto; }
+    .sendto .as { width: 100%; margin-left: 0; }
+    .sendto .as select { flex: 1; max-width: none; }
+    .entry { padding-left: 14px; }
+    .entry.pick { padding-inline: 14px; }
+    .tagrow { grid-template-columns: minmax(0, 1fr) auto; }
+    .tagrow .field:first-child { grid-column: 1 / -1; }
+    .tagrow + .tagrow .field > span { position: static; width: auto; height: auto; clip-path: none; }
+    .msg { flex-basis: 100%; }
+    .actions button.primary { flex: 1; }
+    .actions.start button { flex: 1 1 auto; }
+    .actions.start .msg { margin: 0; }
+    .dst { padding-inline: 14px; }
+    .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol id="i-digest" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-rules" viewBox="0 0 24 24"><path d="M12 21v-5c0-5-6-4.5-6-10M12 16c0-5 6-4.5 6-10M3.5 8 6 5.5 8.5 8M15.5 8 18 5.5 20.5 8"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-3.5M4 13a8 8 0 0 0 14.6 3.5M5 3.5v4h4M19 20.5v-4h-4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-result" viewBox="0 0 24 24"><path d="M5 5v6a4 4 0 0 0 4 4h10M15 11l4 4-4 4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5 3.5 19h17L12 4.5ZM12 10.5v4M12 16.8v.01"/></symbol>
+</svg>
+
+<div class="app">
+  <header class="top" id="top">
+    <a class="brand" href="#activity"><span class="hex"></span><h1>Bee Router</h1></a>
+    <nav class="tabs" id="tabs" aria-label="Sections">
+      <a href="#activity"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg>Activity</a>
+      <a href="#digest"><svg class="ic" aria-hidden="true"><use href="#i-digest"/></svg>Digest</a>
+      <a href="#rules"><svg class="ic" aria-hidden="true"><use href="#i-rules"/></svg>Rules</a>
+      <a href="#settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
+    </nav>
+    <div class="health" id="health" role="status"></div>
+    <button type="button" id="checkNow" title="Ask Bee for anything new now"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span>Check Bee</span></button>
+  </header>
+
+  <main>
+    <section id="view-activity">
+      <div id="notices"></div>
+      <div id="routing"></div>
+      <div id="needs"></div>
+      <div class="tools" id="tools" hidden>
+        <div class="pills" id="filterPills"></div>
+        <input class="search" id="searchBox" type="search" placeholder="Search" aria-label="Search activity" autocomplete="off">
+      </div>
+      <div id="feed"><div class="day-h">Loading</div><div class="card list"><div class="skel"><i></i><i></i></div><div class="skel"><i></i><i></i></div><div class="skel"><i></i><i></i></div></div></div>
+    </section>
+
+    <section id="view-digest" hidden>
+      <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
+      <p class="lede" id="digestWeek"></p>
+      <div id="digestDays"></div>
+    </section>
+
+    <section id="view-rules" hidden>
+      <nav class="seg" aria-label="Rules">
+        <a href="#rules/tags">Tags</a><a href="#rules/schedules">Schedules</a><a href="#rules/places">Places</a>
+      </nav>
+      <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
+
+      <div data-sub="tags">
+        <p class="intro" id="tagsIntro"></p>
+        <div class="card pad">
+          <div id="tagList"></div>
+          <div class="actions"><span class="msg" id="tagMsg" role="status"></span><button type="button" id="addTag">Add a tag</button><button type="button" class="primary" id="saveTags">Save tags</button></div>
+        </div>
+      </div>
+
+      <div data-sub="schedules" hidden>
+        <p class="intro">During a schedule, every conversation goes to its route unless you say a tag. A schedule can be dates, like a trade show, or weekdays and hours, like office hours. If two overlap, the one listed first wins.</p>
+        <div class="stack">
+          <div id="scheduleList"></div>
+          <button type="button" class="primary" id="addSchedule">Add a schedule</button>
+          <form class="card pad" id="scheduleForm" hidden>
+            <div class="grid">
+              <label class="field">Name<input name="name" required maxlength="80" placeholder="Trade Expo 2027"></label>
+              <label class="field">Goes to<select name="route"></select></label>
+              <label class="field" id="scheduleKindField">Kind<select name="kind"></select></label>
+              <label class="field">Starts (optional)<input name="from" type="date"></label>
+              <label class="field">Ends (optional)<input name="to" type="date"></label>
+              <label class="field">Time zone<input name="timeZone" list="zones" placeholder="the router’s" autocomplete="off"><datalist id="zones"></datalist></label>
+              <div class="field wide" role="group" aria-labelledby="daysLabel">
+                <span id="daysLabel">Days</span>
+                <div class="days" id="dayPick"></div>
+                <div class="hint">None picked means every day.</div>
+              </div>
+              <label class="field">From (optional)<input name="open" type="time"></label>
+              <label class="field">Until<input name="close" type="time"></label>
+            </div>
+            <div class="grid" style="margin-top: 14px">
+              <label class="field">Venue location (optional)<input name="near" placeholder="42.1015, -72.5898" inputmode="text" autocomplete="off"><div class="hint">Paste coordinates from Maps. Only conversations there count.</div></label>
+              <label class="field">Within (meters)<input name="radius" type="number" min="20" step="10" value="800" inputmode="numeric"></label>
+            </div>
+            <label class="check" data-needs-classifier><input type="checkbox" name="filterNoise" checked> Skip obvious background noise and small talk during this schedule</label>
+            <div class="actions"><span class="msg" id="scheduleMsg" role="status"></span><button type="button" class="link" id="cancelSchedule">Cancel</button><button class="primary">Save schedule</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div data-sub="places" hidden>
+        <p class="intro" id="placesIntro"></p>
+        <div class="stack">
+          <div id="placeList"></div>
+          <div class="row">
+            <button type="button" class="primary" id="addPlace">Add a place</button>
+            <button type="button" id="importClusters">Pick from Bee’s locations</button>
+          </div>
+          <div class="card list" id="clusterBox" hidden></div>
+          <form class="card pad" id="placeForm" hidden>
+            <div class="grid">
+              <label class="field">Name<input name="name" required maxlength="80" placeholder="Home"></label>
+              <label class="field">Coordinates<input name="coords" required placeholder="42.1200, -72.5500" inputmode="text" autocomplete="off"><div class="hint">Latitude, longitude.</div></label>
+              <label class="field">Within (meters)<input name="radius" type="number" min="20" step="5" value="250" inputmode="numeric"></label>
+              <label class="field">Route<select name="route"></select></label>
+              <label class="field">Behavior<select name="mode"><option value="hint">Hint (recommended)</option><option value="force">Force to the route</option></select></label>
+              <label class="field" id="placeKindField">Kind, when forced<select name="kind"></select></label>
+            </div>
+            <label class="check" data-needs-classifier><input type="checkbox" name="filterNoise" checked> Skip obvious background noise when forced</label>
+            <div class="actions"><span class="msg" id="placeMsg" role="status"></span><button type="button" class="link" id="cancelPlace">Cancel</button><button class="primary">Save place</button></div>
+          </form>
+        </div>
+      </div>
+
+      <p class="order" id="order"></p>
+    </section>
+
+    <section id="view-settings" hidden>
+      <nav class="seg" aria-label="Settings">
+        <a href="#settings/general">General</a><a href="#settings/destinations">Destinations</a><a href="#settings/log">Log</a>
+      </nav>
+      <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
+
+      <div data-sub="general">
+        <form class="card pad" id="settingsForm">
+          <label class="field">About you<textarea name="about"></textarea><div class="hint" id="aboutHint"></div></label>
+          <div class="grid" style="margin-top: 16px; align-items: end">
+            <label class="field" id="fallbackField"><span id="fallbackLabel"></span><select name="fallback"></select></label>
+            <label class="field">Skip conversations shorter than (words)<input name="minWords" type="number" min="0" required inputmode="numeric"></label>
+            <label class="field">Listen for tags in the first and last (words)<input name="tagWindowWords" type="number" min="5" required inputmode="numeric"></label>
+            <label class="field">Wait for Bee’s final transcript (seconds)<input name="finalizeGraceSeconds" type="number" min="0" max="600" required inputmode="numeric"></label>
+            <label class="field">Also check Bee every (seconds)<input name="pollSeconds" type="number" min="30" required inputmode="numeric"></label>
+            <label class="field" id="modelField" hidden>Claude model<select name="model"></select></label>
+          </div>
+          <div class="actions"><span class="msg" id="setMsg" role="status"></span><button class="primary">Save settings</button></div>
+        </form>
+        <p class="order" id="about"></p>
+      </div>
+
+      <div data-sub="destinations" hidden>
+        <p class="intro">Where your routes deliver. Destinations are edited in the config file and its <code>.env</code>, not here; restart the router after a change. Checking asks each one whether it answers. It sends no conversation.</p>
+        <div class="card list" id="destList"></div>
+        <div class="actions start"><button type="button" id="checkDest">Check now</button><button type="button" id="alertTest" hidden>Send a test alert</button><span class="msg" id="destMsg" role="status"></span></div>
+      </div>
+
+      <div data-sub="log" hidden>
+        <div class="card list"><pre class="log" id="logView" tabindex="0" aria-label="Router log"></pre></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script nonce="__NONCE__">
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ic = (name) => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const cap = (s) => String(s ?? "").replace(/^./, (c) => c.toUpperCase());
+const own = (o, k) => (o != null && Object.hasOwn(o, k) ? o[k] : undefined);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const andList = (a) => (a.length < 3 ? a.join(" and ") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
+const sentence = (s) => { const t = String(s ?? "").trim(); return !t || /[.!?…]$/.test(t) ? t : `${t}.`; };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const without = (o, keys) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => !keys.includes(k)));
+const stored = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+
+const VIEWS = { activity: null, digest: null, rules: ["tags", "schedules", "places"], settings: ["general", "destinations", "log"] };
+const TYPES = { conversation: ["Conversation", "conversations"], todo: ["Todo", "todos"], journal: ["Voice note", "voice notes"], daily: ["Daily summary", "daily summaries"], fact: ["Fact", "facts"] };
+// What a destination said its agent did with a delivery afterwards, when that went wrong.
+const RUN_BAD = { failed: "Agent failed", stalled: "Agent stalled", missing: "Agent never started" };
+const WEEK = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+const DAY_ORDER = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];   // the order the config file keeps them in
+const MODELS = [["sonnet", "Sonnet"], ["haiku", "Haiku (faster)"], ["opus", "Opus"]];
+
+let config = null, last = null, offline = false, refusal = "", lastOkAt = null, skew = 0;
+let view = "activity", editingSchedule = null, editingPlace = null, clusters = null, destCheck = null;
+const sub = { rules: "tags", settings: "general" };
+let filter = "all", query = "", ovFor = stored("bee.ovFor", "60");
+const expanded = new Set(), previews = new Map(), transcriptOpen = new Set(), busy = new Set(), sendKind = new Map();
+let armed = null, armTimer = null, tagsDirty = false, settingsDirty = false;
+
+// A failure is worded so that it says what to do next.
+function explain(status, error) {
+  if (status === 403) return `The router doesn’t take requests from ${location.host}. Add "${location.host}" to console.allowHosts in the config file, then restart the router.`;
+  if (status === 413) return "That is too much to save at once. Shorten it and try again.";
+  return error ? String(error) : `The router answered ${status}. The log may say why.`;
+}
+
+async function api(method, path, body) {
+  const write = method !== "GET";
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      cache: "no-store",
+      headers: write ? { "Content-Type": "application/json", "X-Bee-Console": "1" } : {},
+      body: write ? JSON.stringify(body ?? {}) : undefined,
+    });
+  } catch {
+    throw new Error("The router isn’t answering. Check that it is running, then try again.");
+  }
+  let data = null;
+  try { data = await res.json(); } catch {}
+  if (!res.ok) throw Object.assign(new Error(explain(res.status, data?.error)), { status: res.status, detail: data?.error });
+  return data ?? {};
+}
+/** What to say when the router answers the page's own questions with an error. "" when it didn't answer at all. */
+const refusalOf = (err) => (!err.status ? "" : err.status === 403 ? err.message
+  : `It answered ${err.status}${err.detail ? `: ${sentence(err.detail)}` : "."} If this stays, restart the router.`);
+
+// Writes a region only when it changed, and keeps focus and scroll positions across the write:
+// the page asks the router every few seconds, and nothing should jump while you read or tap.
+const painted = new WeakMap();
+function paint(el, html) {
+  if (painted.get(el) === html) return;
+  const fk = el.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
+  const scrolls = $$("[data-scroll]", el).map((n) => [n.dataset.scroll, n.scrollTop]);
+  el.innerHTML = html;
+  painted.set(el, html);
+  for (const [k, top] of scrolls) { const n = $(`[data-scroll="${CSS.escape(k)}"]`, el); if (n) n.scrollTop = top; }
+  if (fk) $(`[data-fk="${CSS.escape(fk)}"]`, el)?.focus({ preventScroll: true });
+}
+
+let toastTimer = null;
+function toast(text) {
+  const t = $("#toast");
+  t.hidden = true; void t.offsetWidth;
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
+}
+const say = (el, text, cls = "") => { el.className = `msg ${cls}`.trim(); el.textContent = text; };
+
+// ---- time: counted on the router's clock, shown in this device's time zone
+const clock = () => Date.now() + skew;
+const ago = (iso) => {
+  if (!iso) return "never";
+  const s = Math.max(0, Math.round((clock() - Date.parse(iso)) / 1000));
+  if (s < 10) return "just now";
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+};
+const remain = (untilMs) => {
+  const mins = Math.max(1, Math.round((untilMs - clock()) / 60000));
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+};
+const every = (seconds) => (seconds < 90 ? `${seconds} seconds` : `${Math.round(seconds / 60)} min`);
+const timeOf = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const stamp = (t) => {
+  const d = new Date(t);
+  return d.toDateString() === new Date(clock()).toDateString() ? timeOf(d) : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
+const dayKey = (t) => {
+  if (!t) return "";
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const dayLabel = (k) => {
+  const now = new Date(clock()), y = new Date(now); y.setDate(y.getDate() - 1);
+  if (k === dayKey(now)) return "Today";
+  if (k === dayKey(y)) return "Yesterday";
+  const d = new Date(k + "T12:00:00");
+  return d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+};
+const fmtRange = (a, b) => {
+  const A = new Date(a + "T12:00:00"), B = new Date(b + "T12:00:00"), o = { weekday: "short", month: "short", day: "numeric" };
+  const end = `${B.toLocaleDateString([], o)}, ${B.getFullYear()}`;
+  return a === b ? end : `${A.toLocaleDateString([], A.getFullYear() === B.getFullYear() ? o : { ...o, year: "numeric" })} – ${end}`;
+};
+const fmtHM = (hm) => {
+  const [h, m] = hm.split(":").map(Number);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString([], m ? { hour: "numeric", minute: "2-digit" } : { hour: "numeric" });
+};
+const fmtDays = (days) => {
+  const on = WEEK.map(([d], i) => (days.includes(d) ? i : -1)).filter((i) => i >= 0);
+  if (on.length === 7) return "every day";
+  const runs = [];
+  for (const i of on) { const r = runs.at(-1); if (r && r[1] === i - 1) r[1] = i; else runs.push([i, i]); }
+  return runs.map(([a, b]) => (a === b ? WEEK[a][1] : `${WEEK[a][1]}${b - a > 1 ? "–" : ", "}${WEEK[b][1]}`)).join(", ");
+};
+const shortPlace = (addr) => {
+  if (!addr) return "";
+  const parts = addr.split(",").map((s) => s.trim()).filter(Boolean);
+  return parts.length >= 2 ? parts.slice(0, 2).join(", ") : addr;
+};
+/** A date, a time and a weekday in a time zone, the way the router reads them for a schedule. */
+function localParts(date, timeZone) {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short" });
+  const p = Object.fromEntries(f.formatToParts(date).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, weekday: String(p.weekday).toLowerCase().slice(0, 3) };
+}
+
+// ---- what the router says about itself
+const routeInfo = () => last?.routes ?? [];
+const allRoutes = () => routeInfo().map((r) => r.name);
+/** The routes a conversation can go to. */
+const routes = () => (last?.routes ? routeInfo().filter((r) => (r.on ?? []).includes("conversation")).map((r) => r.name) : config?.routes ?? []);
+const kinds = () => last?.kinds ?? Object.fromEntries(Object.entries(config?.kinds ?? {}).map(([k, v]) => [k, v?.label ?? null]));
+const kindLabel = (k) => own(kinds(), k) || k;
+const dests = () => last?.status?.destinations ?? [];
+const destInfo = (name) => dests().find((d) => d.name === name);
+const classifier = () => last?.classifier ?? config?.rules?.classifier?.type ?? "none";
+/** Who decides when no rule does: "Claude", "your classifier", or nobody. */
+const decider = () => ({ "claude-cli": "Claude", command: "your classifier" })[classifier()] ?? null;
+const fallbackRoute = () => config?.rules?.fallback ?? (routes().length === 1 ? routes()[0] : null);
+const hasProblem = (key) => (last?.status?.problems ?? []).some((p) => p.key === key);
+
+const typeLabel = (t) => own(TYPES, t)?.[0] ?? cap(t);
+const typeCount = (t, n) => `${n} ${n === 1 ? typeLabel(t).toLowerCase() : own(TYPES, t)?.[1] ?? `${t}s`}`;
+/** A todo, voice note or fact goes by its text, which the router cuts at 90 characters without saying so. */
+const CUT = new Set(["todo", "journal", "fact"]);
+const nameOf = (x) => (x.title ? `${x.title}${CUT.has(x.type) && x.title.length >= 89 ? "…" : ""}` : `${typeLabel(x.type)} ${x.id}`);
+const when = (x) => x.startedAt || x.at;
+const routeChip = (name) => (name ? `<span class="chip route" style="--c: var(--s${Math.max(0, allRoutes().indexOf(name)) % 4})">${esc(name)}</span>` : "");
+const kindChip = (k) => (k ? `<span class="chip kind">${esc(kindLabel(k))}</span>` : "");
+const typeChip = (t) => (t && t !== "conversation" ? `<span class="chip">${esc(typeLabel(t))}</span>` : "");
+const routeOptions = (sel) => routes().map((r) => `<option value="${esc(r)}" ${r === sel ? "selected" : ""}>${esc(r)}</option>`).join("");
+const kindOptions = (sel = "") => [["", "None"], ...[...new Set([...Object.keys(kinds()), ...(sel ? [sel] : [])])].map((k) => [k, kindLabel(k)])]
+  .map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
+
+const isWeb = (link) => /^https?:\/\/[^\s]+$/i.test(link ?? "");
+function linkLabel(url) {
+  try {
+    const u = new URL(url), host = u.hostname.replace(/^www\./, "");
+    if (host === "docs.google.com") return { document: "Google Doc", spreadsheets: "Google Sheet", presentation: "Google Slides" }[u.pathname.split("/")[1]] ?? "Google Docs";
+    if (host === "drive.google.com") return "Google Drive";
+    return host;
+  } catch { return "Link"; }
+}
+const linkHtml = (link) => (isWeb(link) ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(linkLabel(link))}</a>` : "");
+
+function summaryHtml(md) {
+  const lines = String(md || "(no summary)").trim().split("\n");
+  let html = "", inList = false;
+  const closeList = () => { if (inList) { html += "</ul>"; inList = false; } };
+  for (const raw of lines) {
+    const l = raw.trim();
+    if (!l) { closeList(); continue; }
+    const b = l.match(/^[-*•]\s+(.*)/), h = l.match(/^#{1,6}\s+(.*)/);
+    if (b) { if (!inList) { html += "<ul>"; inList = true; } html += `<li>${esc(b[1].replace(/\*\*/g, ""))}</li>`; }
+    else if (h) { closeList(); html += `<h3>${esc(h[1].replace(/\*\*/g, ""))}</h3>`; }
+    else { closeList(); html += `<p>${esc(l.replace(/\*\*/g, ""))}</p>`; }
+  }
+  closeList();
+  return html;
+}
+
+// ---- getting around: #activity, #digest, #rules/schedules, #settings/log
+function navigate() {
+  let [v, s] = location.hash.replace(/^#\/?/, "").split("/");
+  if (v === "rules" && s === "shows") s = "schedules";   // what this part was called before
+  const next = v in VIEWS ? v : "activity", moved = next !== view;
+  view = next;
+  if (VIEWS[view]?.includes(s)) sub[view] = s;
+  $$("main > section").forEach((sec) => { sec.hidden = sec.id !== `view-${view}`; });
+  const current = (a, on) => { if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); };
+  $$("#tabs a").forEach((a) => current(a, a.getAttribute("href") === `#${view}`));
+  // Until the router has answered once there are no rules or settings to show, and nothing to save them against.
+  for (const n of $$("[data-wait]")) n.hidden = Boolean(config);
+  for (const v of ["rules", "settings"]) {
+    $$(`#view-${v} [data-sub]`).forEach((n) => { n.hidden = !config || n.dataset.sub !== sub[v]; });
+    $$(`#view-${v} .seg a`).forEach((a) => current(a, a.getAttribute("href") === `#${v}/${sub[v]}`));
+  }
+  if (moved) scrollTo(0, 0);
+  if (moved && (view === "rules" || view === "settings")) rereadConfig();
+  if (!last) return;
+  if (view === "digest") renderDigest();
+  if (view === "settings") { renderDestinations(); if (sub.settings === "log") renderLog(true); }
+}
+addEventListener("hashchange", navigate);
+addEventListener("scroll", () => $("#top").classList.toggle("scrolled", scrollY > 4), { passive: true });
+
+// ---- live status
+async function refresh() {
+  try {
+    const next = await api("GET", "/api/status");
+    for (const x of next.activity ?? []) x.deliveries ??= [];
+    last = next; offline = false; refusal = ""; lastOkAt = Date.now();
+    const t = Date.parse(next.now);
+    if (Number.isFinite(t)) skew = t - Date.now();
+  } catch (err) { offline = true; refusal = refusalOf(err); }
+  renderLive();
+}
+
+function renderLive() {
+  renderHealth();
+  renderNotices();
+  if (!last) { if (offline) paint($("#feed"), ""); return; }
+  renderRouting();
+  renderNeeds();
+  renderFeed();
+  if (config) renderWords();
+  if (view === "digest") renderDigest();
+  if (view === "settings") { renderDestinations(); if (sub.settings === "log") renderLog(false); }
+}
+
+function renderHealth() {
+  const st = last?.status, poll = config?.bee?.pollSeconds ?? 120;
+  const bee = st?.problems?.find((p) => p.key === "bee");   // the Bee CLI fails, whatever the live connection says
+  const [cls, label] = offline || !st ? ["bad", refusal ? "Router error" : "Router isn’t answering"]
+    : bee ? ["bad", /login/i.test(bee.title) ? "Bee login expired" : "Bee isn’t answering"]
+    : ({
+      connected: ["ok", "Bee connected"], connecting: ["warn", "Connecting to Bee"], starting: ["warn", "Starting"],
+      reconnecting: ["bad", "Bee disconnected, retrying"], off: ["ok", `Checking Bee every ${every(poll)}`],
+    })[st.stream] ?? ["warn", String(st.stream)];
+  paint($("#health"), `<span class="dot ${cls}"></span><span>${esc(label)}</span>${!offline && st ? `<span class="health-s">checked ${esc(ago(st.lastSweepAt))}</span>` : ""}`);
+  $("#checkNow").title = `Ask Bee for anything new now${st?.lastSweepAt ? ` (last check ${ago(st.lastSweepAt)})` : ""}`;
+}
+
+const notice = (cls, title, text, link = "") => `<div class="notice ${cls}"><div><b>${title}</b><p>${text}</p></div>${link}</div>`;
+/** What to do about a problem. The answer is HTML. */
+function fixFor(p) {
+  const [what, ...rest] = p.key.split(":");
+  if (p.key === "bee") {
+    return /login/i.test(p.title) ? "Run <code>bee login</code> on the machine the router runs on. What Bee records meanwhile is picked up afterwards."
+      : "Nothing new arrives until Bee answers. The router keeps trying.";
+  }
+  if (p.key === "stream") return `The router still checks Bee every ${esc(every(config?.bee?.pollSeconds ?? 120))}.`;
+  if (what === "dest") return "What goes to it waits, and goes out when it answers again.";
+  if (what === "gone") return "Put it back in the config file, or delete its folder in the queue if they shouldn’t be sent.";
+  if (what === "run") return "Open it in the list to read it, send it again or dismiss it.";
+  return "";
+}
+function renderNotices() {
+  const out = [];
+  if (offline) {
+    const was = lastOkAt ? `Showing what it last reported at ${esc(timeOf(lastOkAt))}.` : "";
+    out.push(refusal
+      ? notice("bad", "The router answered with an error", [esc(refusal), was].filter(Boolean).join(" "))
+      : notice("bad", "Can’t reach the router", [was, "Check that the router is running and that this device is on its network."].filter(Boolean).join(" ")));
+  }
+  const problems = last?.status?.problems ?? [];
+  // What an agent didn't finish: one notice for each destination, however many items it is about.
+  const agentOf = (p) => p.key.match(/^run:[a-z]+-[A-Za-z0-9_-]+:(.+)$/s)?.[1];
+  const runs = new Map();
+  for (const p of problems) { const name = agentOf(p); if (name) runs.set(name, [...(runs.get(name) ?? []), p]); }
+  for (const p of problems) {
+    if (p.key.startsWith("failed:")) continue;   // listed under "Couldn't deliver"
+    if (p.key === "stream" && hasProblem("bee")) continue;   // one cause, one notice
+    const group = runs.get(agentOf(p));
+    if (group?.length > 1) {
+      if (group[0] !== p) continue;
+      const since = Math.min(...group.map((g) => new Date(g.since).getTime()));
+      out.push(notice("bad", `${esc(agentOf(p))} failed on ${group.length} items`,
+        `Open them in the list to read them, send them again or dismiss them. Since ${esc(stamp(since))}.${group.some((g) => g.alerted) ? " Alerts sent." : ""}`,
+        `<a href="#activity" data-act="filter" data-filter="issues">Show them</a>`));
+      continue;
+    }
+    const bits = [fixFor(p), `Since ${esc(stamp(p.since))}.`, p.alerted ? `Alert sent${p.alert ? ` (${esc(p.alert)})` : ""}.` : ""].filter(Boolean).join(" ");
+    out.push(notice("bad", esc(cap(p.title)), bits, p.key.startsWith("run:") ? `<a href="#activity" data-act="filter" data-filter="issues">Show it</a>` : ""));
+  }
+  if (last && !offline) {
+    for (const d of dests().filter((d) => !d.ready)) {
+      const uses = [d.routes?.length ? `What ${esc(andList(d.routes))} ${d.routes.length > 1 ? "send" : "sends"} there waits until it is.` : "", d.alerts ? "Alerts can’t go out until it is." : ""].filter(Boolean).join(" ");
+      out.push(notice("", `${esc(d.name)} isn’t set up yet`, uses || "Nothing uses it yet.", `<a href="#settings/destinations">See what’s missing</a>`));
+    }
+  }
+  paint($("#notices"), out.join(""));
+}
+
+// ---- what happens to new conversations, and the override
+/** Whether a schedule applies right now, as far as the clock can tell (a venue can't be checked from here). */
+function scheduleState(s) {
+  const now = new Date(clock());
+  let p;
+  try { p = localParts(now, s.timeZone || undefined); } catch { p = localParts(now, undefined); }
+  const end = s.to ?? s.from;
+  if (end && p.day > end) return { cls: "past", label: "Past" };
+  if (s.from && p.day < s.from) {
+    const days = Math.round((Date.parse(s.from) - Date.parse(p.day)) / 86400000);
+    return { cls: "soon", label: days === 1 ? "Tomorrow" : `In ${days} days` };
+  }
+  if (s.days?.length && !s.days.includes(p.weekday)) return { cls: "", label: "Not now" };
+  if (s.hours) {
+    const [open, close] = s.hours.split("-").map((x) => x.trim());
+    const inside = open <= close ? (p.time >= open && p.time <= close) : (p.time >= open || p.time <= close);   // 22:00-02:00 runs past midnight
+    if (!inside) return { cls: "", label: "Not now" };
+  }
+  return { cls: "live", label: "On now" };
+}
+
+function renderRouting() {
+  const ov = last.override, off = busy.has("ov") ? "disabled" : "";
+  if (ov) {
+    const title = ov.mode === "skip" ? "Paused" : `Everything goes to ${esc(ov.mode)}${ov.kind ? ` as ${esc(kindLabel(ov.kind))}` : ""}`;
+    const tail = ov.mode === "skip" ? "New conversations are skipped. You can still send one later from the list." : "A tag you say still wins.";
+    const full = ov.until - clock() > (24 * 60 - 31) * 60000;   // an override lasts a day at most
+    paint($("#routing"), `<div class="card routing on">
+      <div><h2>${title}</h2><p class="sub">${esc(remain(ov.until))} left, until ${esc(timeOf(ov.until))}. ${tail}</p></div>
+      <div class="ov-live">
+        <button type="button" data-act="ov-add" data-fk="ov-add" ${off || (full ? "disabled" : "")}>Add 30 min</button>
+        <button type="button" data-act="ov-end" data-fk="ov-end" ${off}>${ov.mode === "skip" ? "Resume" : "End now"}</button>
+      </div></div>`);
+    return;
+  }
+  const live = (config?.rules?.schedules ?? []).find((s) => scheduleState(s).cls === "live");
+  const who = decider(), fb = fallbackRoute();
+  const title = live ? `${esc(live.name)} is on` : "Sorting automatically";
+  const text = live
+    ? `Conversations ${live.near ? `within ${esc(live.near.radiusMeters)} m of its venue ` : ""}go to ${esc(live.route)}${live.kind ? ` as ${esc(kindLabel(live.kind))}` : ""}${who && live.filterNoise !== false ? ", background noise is skipped" : ""}. A tag you say still wins.`
+    : `Tags you say come first, then schedules and places. ${who ? `Otherwise ${who === "Claude" ? "Claude" : "your classifier"} decides.` : fb ? `Otherwise it goes to ${esc(fb)}.` : "What no rule places is skipped."}`;
+  const quick = (last.quick ?? []).length ? last.quick : routes().map((r) => ({ label: r, route: r, kind: null }));
+  const buttons = [...quick.map((q) => [q.route, q.kind ?? "", q.label]), ["skip", "", "Pause"]];
+  const durs = [["30", "30 min"], ["60", "1 hour"], ["120", "2 hours"], ["today", "today"]];
+  paint($("#routing"), `<div class="card routing">
+    <h2>${title}</h2><p class="sub">${text}</p>
+    <div class="ov-pick">
+      <span class="ov-label" id="ovLabel">Or send everything to</span>
+      <div class="ov-dests" role="group" aria-labelledby="ovLabel">
+        ${buttons.map(([route, kind, label]) => `<button type="button" data-act="ov" data-route="${esc(route)}" data-kind="${esc(kind)}" data-fk="ov:${esc(route)}:${esc(kind)}" ${off}>${esc(label)}</button>`).join("")}
+      </div>
+      <label class="ov-for">for <select id="ovFor" data-fk="ovFor">${durs.map(([v, l]) => `<option value="${v}" ${v === ovFor ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    </div></div>`);
+}
+
+async function setOverride(payload) {
+  busy.add("ov"); renderRouting();
+  try { await api("POST", "/api/override", payload); } catch (err) { toast(err.message); }
+  busy.delete("ov");
+  await refresh();
+}
+/** How long the picked duration is from now, in minutes. An override lasts 5 minutes to 24 hours. */
+function overrideMinutes() {
+  if (ovFor !== "today") return Number(ovFor);
+  const end = new Date(); end.setHours(23, 59, 59, 999);
+  return Math.min(1440, Math.max(5, Math.round((end.getTime() - Date.now()) / 60000)));
+}
+document.addEventListener("change", (e) => {
+  if (e.target.id === "ovFor") {
+    ovFor = e.target.value;
+    try { localStorage.setItem("bee.ovFor", ovFor); } catch {}
+  }
+  if (e.target.dataset.kindFor) sendKind.set(e.target.dataset.kindFor, e.target.value);
+});
+
+// ---- deliveries: one line for each destination an item went to
+const waitingMap = () => new Map((last?.waiting ?? []).map((w) => [`${w.destination}/${w.key}`, w]));
+const runBad = (d) => d.status === "delivered" && d.follow in RUN_BAD;
+/** An error without the destination's own name in front, which the line already starts with. */
+const errorText = (d) => { const e = String(d.error ?? ""); return e.startsWith(`${d.destination} `) ? e.slice(d.destination.length + 1) : e; };
+/** True for a destination the config no longer has: what waits for it goes nowhere until it is back. */
+const gone = (name) => Boolean(last) && !destInfo(name);
+const notSetUp = (d, w) => !gone(d.destination) && (w ? w.ready === false : destInfo(d.destination)?.ready === false);
+
+/** How one delivery stands: [tone, icon, words]. */
+function deliveryState(d, w) {
+  if (d.status === "failed") return ["bad", "alert", errorText(d) || "Couldn’t be delivered"];
+  if (d.status !== "delivered") {
+    if (gone(d.destination)) return ["warn", "clock", "Waiting: it isn’t in the config file any more"];
+    if (notSetUp(d, w)) return ["quiet", "clock", "Waiting until it’s set up"];
+    const why = errorText(d) ? `: ${errorText(d)}` : "";
+    if (w?.retryAt) return ["warn", "clock", `Retrying in ${remain(Date.parse(w.retryAt))}${why}`];
+    if (hasProblem(`dest:${d.destination}`)) return ["warn", "clock", "Waiting until it answers again"];
+    if (d.attempts > 0) return ["warn", "clock", `Trying again${why || "…"}`];
+    return ["quiet", "clock", "Sending…"];
+  }
+  if (runBad(d)) return ["bad", "alert", cap(d.result) || RUN_BAD[d.follow]];
+  // Dismissed from here: what happened stays on the line, but it is no longer a problem.
+  if (d.follow === "dismissed") return ["quiet", "result", `${cap(d.result) || "Agent didn’t finish"} · dismissed`];
+  if (d.follow === "pending" || d.follow === "running") return ["quiet", "result", "Working on it…"];
+  if (d.result) return [/^nothing to keep\.?$/i.test(d.result.trim()) ? "quiet" : "", "result", d.result];
+  return ["quiet", "check", "Delivered"];
+}
+/** recap: leave out the deliveries that went through with nothing to tell. */
+function deliveriesHtml(x, wmap, recap = false) {
+  return x.deliveries.map((d) => {
+    const [tone, icon, words] = deliveryState(d, wmap.get(`${d.destination}/${x.key}`));
+    const link = linkHtml(d.link);
+    if (recap && icon === "check" && !link) return "";
+    return `<div class="item-result ${tone}">${ic(icon)}<span><b>${esc(d.destination)}</b> ${esc(words)}${link ? ` · ${link}` : ""}</span></div>`;
+  }).join("");
+}
+
+// ---- deliveries that gave up
+function renderNeeds() {
+  const failed = last.failed ?? [];
+  const byKey = new Map((last.activity ?? []).map((x) => [x.key, x]));
+  paint($("#needs"), failed.length ? `<div class="card needs"><h2>Couldn’t deliver</h2>${failed.map((f) => {
+    const x = byKey.get(f.key), tries = x?.deliveries.find((d) => d.destination === f.destination)?.attempts ?? 0;
+    const id = `${f.destination}|${f.key}`, error = errorText(f), lost = gone(f.destination);
+    const p = (last.status?.problems ?? []).find((p) => p.key === `failed:${f.key}:${f.destination}`);
+    const told = p?.alerted ? ` Alert sent${p.alert ? ` (${esc(p.alert)})` : ""}.` : "";
+    return `<div class="need">
+      <div><div class="t">${esc(nameOf(f))}</div>
+        <div class="sub">${routeChip(x?.route)}<b>${esc(f.destination)}</b> ${error ? esc(sentence(error)) : `gave up. <a href="#settings/log">The log says why</a>.`}${tries ? ` Tried ${plural(tries, "time")}.` : ""}${told} ${lost ? "It isn’t in the config file any more: put it back to retry." : "Retry once it’s fixed."}</div></div>
+      ${lost ? "" : `<button type="button" data-act="retry" data-dest="${esc(f.destination)}" data-key="${esc(f.key)}" data-fk="retry:${esc(id)}" ${busy.has(`retry:${id}`) ? "disabled" : ""}>Retry</button>`}
+    </div>`;
+  }).join("")}</div>` : "");
+}
+
+// ---- the list
+function statusOf(x, wmap) {
+  if (x.status === "failed") return ["bad", "Couldn’t deliver"];
+  const run = x.deliveries.find(runBad);
+  if (run) return ["bad", RUN_BAD[run.follow]];
+  if (x.status === "skipped") return ["muted", "Skipped"];
+  if (x.status === "waiting") {
+    const open = x.deliveries.filter((d) => d.status !== "delivered").map((d) => [d, wmap.get(`${d.destination}/${x.key}`)]);
+    if (open.length && open.every(([d, w]) => notSetUp(d, w))) return ["muted", "Waiting for setup"];
+    if (open.some(([d]) => gone(d.destination))) return ["warn", "Waiting"];
+    const retryAt = open.map(([, w]) => w?.retryAt).filter(Boolean).sort()[0];
+    if (retryAt) return ["warn", `Retrying in ${remain(Date.parse(retryAt))}`];
+    if (open.some(([d]) => hasProblem(`dest:${d.destination}`))) return ["warn", "Waiting"];
+    return ["muted", "Sending…"];
+  }
+  return null;
+}
+/** True unless a delivery of it is on its way right now: sending again would cross it. */
+function settled(x, wmap) {
+  if (x.status !== "waiting") return true;
+  return x.deliveries.filter((d) => d.status !== "delivered").every((d) => {
+    const w = wmap.get(`${d.destination}/${x.key}`);
+    return gone(d.destination) || notSetUp(d, w) || Boolean(w?.retryAt) || hasProblem(`dest:${d.destination}`);
+  });
+}
+
+function wentHtml(x, wmap) {
+  if (!x.deliveries.length) return "";
+  return `<div class="went">${x.deliveries.map((d) => {
+    const w = wmap.get(`${d.destination}/${x.key}`);
+    const state = d.status === "delivered" ? `delivered ${stamp(d.at)}`
+      : d.status === "failed" ? `gave up${d.at ? ` ${stamp(d.at)}` : ""}`
+        : `waiting${w?.queuedAt ? ` since ${stamp(w.queuedAt)}` : ""}`;
+    const file = d.link && !isWeb(d.link) ? d.link : "";   // a path on the router's machine, not something to open from here
+    const detail = file && String(d.detail ?? "").includes(file.split(/[\\/]/).pop()) ? "" : d.detail;
+    const bits = [d.label && d.label !== d.destination ? d.label : "", state, d.attempts ? `tried ${plural(d.attempts, "time")}` : "", detail, file];
+    return `<p><b>${esc(d.destination)}</b>${esc(bits.filter(Boolean).join(" · "))}</p>`;
+  }).join("")}</div>`;
+}
+
+function sendHtml(x, wmap) {
+  const key = esc(x.key);
+  const failed = x.deliveries.filter((d) => d.status === "failed" && !gone(d.destination));
+  const retry = failed.map((d) => {
+    const id = `${d.destination}|${x.key}`;
+    return `<button type="button" class="primary" data-act="retry" data-dest="${esc(d.destination)}" data-key="${key}" data-fk="retry2:${esc(id)}" ${busy.has(`retry:${id}`) ? "disabled" : ""}>${x.deliveries.length > 1 ? `Retry ${esc(d.destination)}` : "Retry"}</button>`;
+  }).join("");
+  // An agent's run that didn't finish stays an open problem until the item is sent again or the problem is dismissed.
+  const unfinished = x.deliveries.filter((d) => runBad(d) && hasProblem(`run:${x.key}:${d.destination}`));
+  const dismiss = unfinished.map((d) => {
+    const k = `dismiss|run:${x.key}:${d.destination}`;
+    const label = busy.has(k) ? "Dismissing…" : armed === k ? "Tap again to dismiss" : unfinished.length > 1 ? `Dismiss ${d.destination}` : "Dismiss";
+    return `<button type="button" class="link ${armed === k ? "armed" : ""}" data-arm="${esc(k)}" data-fk="${esc(k)}" title="Stop showing this as a problem and close its alert. Nothing is sent again." ${busy.has(k) ? "disabled" : ""}>${esc(label)}</button>`;
+  }).join("");
+  const canMove = x.type === "conversation" && routes().length && settled(x, wmap);
+  if (!canMove) return retry || dismiss ? `<div class="sendto">${retry ? "<span>Try again</span>" : ""}${retry}${dismiss}</div>` : "";
+  const kind = sendKind.has(x.key) ? sendKind.get(x.key) : x.kind ?? "";
+  const btn = (route) => {
+    const k = `resend|${x.key}|${route}`, label = route === x.route && x.status !== "skipped" ? `${route} again` : route;
+    const state = busy.has(k) ? "Sending…" : armed === k ? `Tap again for ${route}` : label;
+    return `<button type="button" class="${armed === k ? "armed" : ""}" data-arm="${esc(k)}" data-fk="${esc(k)}" ${busy.has(k) ? "disabled" : ""}>${esc(state)}</button>`;
+  };
+  const as = Object.keys(kinds()).length || kind ? `<label class="as">Kind <select data-kind-for="${key}" data-fk="as:${key}">${kindOptions(kind)}</select></label>` : "";
+  return `<div class="sendto"><span>${x.status === "skipped" ? "Keep it: send to" : retry ? "Try again, or send to" : "Send to"}</span>${retry}${routes().map(btn).join("")}${dismiss}${as}</div>`;
+}
+
+function drawerHtml(x, wmap) {
+  const key = esc(x.key), conv = x.type === "conversation", p = conv ? previews.get(x.id) : null;
+  let body = "";
+  if (conv && !p) body = `<p class="facts">Getting the conversation from Bee…</p>`;
+  else if (conv && p.error) {
+    body = `<p class="msg err">Couldn’t get it from Bee. ${esc(p.error)}</p>
+      <button type="button" class="link toggle" data-act="again" data-key="${key}" data-fk="again:${key}">Try again</button>`;
+  } else if (conv) {
+    const utts = p.utterances ?? [], open = transcriptOpen.has(x.key), named = utts.some((u) => u.speaker && u.speaker !== "?");
+    body = `<div class="summary">${summaryHtml(p.summary || p.shortSummary)}</div>
+      ${utts.length ? `<button type="button" class="link toggle" data-act="transcript" data-key="${key}" data-fk="tr:${key}" aria-expanded="${open}">${open ? "Hide the transcript" : `Show the transcript (${plural(utts.length, "line")})`}</button>` : ""}
+      ${open ? `<div class="transcript" data-scroll="tr:${key}" tabindex="0">${utts.map((u) => `<p>${named ? (u.speaker === "?" ? `<span class="unk">Unknown:</span> ` : `<b>${esc(u.speaker)}:</b> `) : ""}${esc(u.text)}</p>`).join("")}</div>` : ""}`;
+  }
+  const facts = (conv
+    ? [p?.where || x.where || "", x.words != null ? plural(x.words, "word") : "", `#${x.id}`, p?.source === "queue" ? "Bee isn’t answering, so this is the router’s own copy" : ""]
+    : [`${typeLabel(x.type)} ${x.id}`, x.at ? `taken in ${stamp(x.at)}` : ""]).filter(Boolean).map(esc).join(" · ");
+  return `<div class="drawer"><p class="facts">${facts}</p>${body}${wentHtml(x, wmap)}${sendHtml(x, wmap)}</div>`;
+}
+
+function renderFeed() {
+  const all = last.activity ?? [], wmap = waitingMap(), names = allRoutes();
+  const isIssue = (x) => x.status === "failed" || x.deliveries.some(runBad);
+  const inRoute = (x, r) => x.route === r && x.status !== "skipped";
+  if (filter.startsWith("r:") && !names.includes(filter.slice(2))) filter = "all";
+  const issues = all.filter(isIssue).length;
+  $("#tools").hidden = !all.length;
+  const pills = [
+    ["all", "All", all.length],
+    ...names.map((r) => [`r:${r}`, r, all.filter((x) => inRoute(x, r)).length]),
+    ["skipped", "Skipped", all.filter((x) => x.status === "skipped").length],
+    ...(issues || filter === "issues" ? [["issues", "Issues", issues]] : []),
+  ];
+  paint($("#filterPills"), pills.map(([k, l, n]) =>
+    `<button type="button" class="pill ${filter === k ? "on" : ""}" data-act="filter" data-filter="${esc(k)}" data-fk="f:${esc(k)}" aria-pressed="${filter === k}">${esc(l)}${n ? ` <i>${n}</i>` : ""}</button>`).join(""));
+
+  const rows = all.filter((x) => {
+    if (filter === "skipped") { if (x.status !== "skipped") return false; }
+    else if (filter === "issues") { if (!isIssue(x)) return false; }
+    else if (filter !== "all" && !inRoute(x, filter.slice(2))) return false;
+    if (!query) return true;
+    const hay = [x.id, x.title, x.where, x.why, x.skipped, x.route, x.kind, x.kind ? kindLabel(x.kind) : "", typeLabel(x.type),
+      ...x.deliveries.flatMap((d) => [d.destination, d.result, d.error])];
+    return hay.filter(Boolean).join(" ").toLowerCase().includes(query);
+  });
+
+  if (!rows.length) {
+    paint($("#feed"), `<div class="card empty" style="margin-top: 16px">${all.length
+      ? `<b>Nothing matches</b><p>Nothing fits this filter${query ? " and search" : ""}.</p><button type="button" data-act="clear-filters">Show all</button>`
+      : `<b>Nothing yet</b><p>What Bee records shows up here a few minutes after it is finished${last.since ? `, from ${esc(stamp(last.since))} on` : ""}. To choose where a conversation goes, say a <a href="#rules/tags">tag</a>.</p>`}</div>`);
+    return;
+  }
+
+  const days = new Map();
+  for (const x of rows) { const k = dayKey(when(x)); if (!days.has(k)) days.set(k, []); days.get(k).push(x); }
+  paint($("#feed"), [...days].map(([k, items]) => {
+    const kept = items.filter((x) => x.status !== "skipped").length, skipped = items.length - kept;
+    const tally = [kept ? `${kept} kept` : "", skipped ? `${skipped} skipped` : ""].filter(Boolean).join(" · ");
+    return `<h2 class="day-h">${esc(dayLabel(k))}<span>${tally}</span></h2><div class="card list">${items.map((x) => {
+      const st = statusOf(x, wmap), open = expanded.has(x.key), skippedRow = x.status === "skipped", key = esc(x.key);
+      // Only a conversation is sorted by the rules, so only it has a reason worth showing.
+      const meta = skippedRow
+        ? [esc(cap(x.skipped)), esc(shortPlace(x.where))].filter(Boolean).join(" · ")
+        : `${routeChip(x.route)}${kindChip(x.kind)}${typeChip(x.type)}${[x.type === "conversation" ? esc(cap(x.why)) : "", esc(shortPlace(x.where))].filter(Boolean).join(" · ")}`;
+      return `<article class="item ${skippedRow ? "skipped" : ""} ${open ? "open" : ""}">
+        <div class="item-head" data-act="expand" data-key="${key}">
+          <div class="item-time">${esc(timeOf(when(x)))}${x.minutes ? `<small>${esc(x.minutes)} min</small>` : ""}</div>
+          <div class="item-main">
+            <button type="button" class="item-title" data-fk="t:${key}" aria-expanded="${open}">${esc(nameOf(x))}</button>
+            <div class="item-meta">${meta}</div>
+            ${deliveriesHtml(x, wmap)}
+          </div>
+          <div class="item-side">${st ? `<span class="st ${st[0]}">${esc(st[1])}</span>` : ""}${ic("chev")}</div>
+        </div>
+        ${open ? drawerHtml(x, wmap) : ""}
+      </article>`;
+    }).join("")}</div>`;
+  }).join(""));
+}
+
+const itemByKey = (key) => (last?.activity ?? []).find((x) => x.key === key);
+/** Bee's summary and transcript of a conversation. A copy older than five minutes is fetched again. */
+async function loadPreview(id, force = false) {
+  const have = previews.get(id);
+  if (!force && have && !have.error && Date.now() - have.at < 5 * 60_000) return;
+  if (force) { previews.delete(id); renderFeed(); }
+  try { previews.set(id, { ...(await api("GET", `/api/conversation/${encodeURIComponent(id)}`)), at: Date.now() }); }
+  catch (err) { previews.set(id, { error: err.message, at: Date.now() }); }
+  if (last) renderFeed();
+}
+function toggleRow(key) {
+  if (expanded.has(key)) { expanded.delete(key); renderFeed(); return; }
+  expanded.add(key);
+  renderFeed();
+  const x = itemByKey(key);
+  if (x?.type === "conversation") loadPreview(x.id);
+}
+
+// ---- digest
+function renderDigest() {
+  const all = last.activity ?? [], wmap = waitingMap(), names = allRoutes();
+  const convs = all.filter((x) => x.type === "conversation"), cutoff = clock() - 7 * 86_400_000;
+  const recent = (x) => Date.parse(when(x)) >= cutoff, isKept = (x) => x.status !== "skipped";
+  const week = convs.filter(recent), kept = week.filter(isKept);
+  const perRoute = names.map((r) => [r, kept.filter((x) => x.route === r).length]).filter(([, n]) => n);
+  const perKind = [...new Set(kept.map((x) => x.kind).filter(Boolean))].map((k) => [k, kept.filter((x) => x.kind === k).length]);
+  const others = Object.keys(TYPES).filter((t) => t !== "conversation").map((t) => [t, all.filter((x) => x.type === t && recent(x)).length]).filter(([, n]) => n);
+  paint($("#digestWeek"), all.length ? `In the last 7 days: <b>${kept.length}</b> ${kept.length === 1 ? "conversation" : "conversations"} kept${perRoute.length
+    ? ` (${perRoute.map(([r, n]) => `${n} ${esc(r)}`).join(", ")}${perKind.length ? `; ${perKind.map(([k, n]) => `${n} ${esc(kindLabel(k))}`).join(", ")}` : ""})` : ""} and <b>${week.length - kept.length}</b> skipped.${others.length
+    ? ` Also ${esc(andList(others.map(([t, n]) => typeCount(t, n))))}.` : ""}` : "");
+
+  const days = new Map();
+  for (const x of all) { const k = dayKey(when(x)); if (!k) continue; if (!days.has(k)) days.set(k, []); days.get(k).push(x); }
+  if (!days.size) {
+    paint($("#digestDays"), `<div class="card empty"><b>Nothing to recap yet</b><p>Each day’s kept conversations and what came of them show up here.</p></div>`);
+    return;
+  }
+  paint($("#digestDays"), [...days].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 14).map(([k, items]) => {
+    const kept = items.filter(isKept), skipped = items.filter((x) => !isKept(x));
+    const tally = [...names.map((r) => { const n = kept.filter((x) => x.route === r).length; return n ? `${n} ${r}` : ""; }), skipped.length ? `${skipped.length} skipped` : ""].filter(Boolean).join(" · ");
+    const rows = kept.map((x) => `<div class="dg">
+      <div class="dg-t">${routeChip(x.route)}${kindChip(x.kind)}${typeChip(x.type)}${esc(nameOf(x))} <span class="dg-when">${esc(timeOf(when(x)))}${x.minutes ? ` · ${esc(x.minutes)} min` : ""}</span></div>
+      ${deliveriesHtml(x, wmap, true)}
+    </div>`).join("");
+    const skipRow = skipped.length ? `<div class="dg dg-skipped">Skipped: ${skipped.map((s) => esc(nameOf(s))).join(" · ")}</div>` : "";
+    return `<h2 class="day-h">${esc(dayLabel(k))}<span>${esc(tally)}</span></h2><div class="card list">${rows}${skipRow}</div>`;
+  }).join(""));
+}
+
+function renderLog(scroll) {
+  const v = $("#logView"), atBottom = v.scrollTop + v.clientHeight >= v.scrollHeight - 30;
+  const today = new Date().toDateString();
+  const html = (last?.log ?? []).map((l) => {
+    const cls = /fail|couldn't|error|fatal|isn't answering/i.test(l) ? "e" : /delivered/.test(l) ? "d" : "";
+    // The router stamps lines in UTC; show them in this device's time.
+    const m = l.match(/^(\d{4}-\d\d-\d\dT[\d:.]+Z) (.*)$/s);
+    if (!m) return `<span class="${cls}">${esc(l)}</span>`;
+    const d = new Date(m[1]);
+    const at = `${d.toDateString() === today ? "" : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " "}${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}`;
+    return `<time datetime="${esc(m[1])}">${esc(at)}</time> <span class="${cls}">${esc(m[2])}</span>`;
+  }).join("\n") || "Nothing logged yet.";
+  paint(v, html);
+  if (scroll || atBottom) v.scrollTop = v.scrollHeight;
+}
+
+// ---- taps
+function arm(key) {
+  clearTimeout(armTimer);
+  armed = key;
+  armTimer = setTimeout(() => { armed = null; repaintArmed(); }, 5000);
+  repaintArmed();
+}
+function repaintArmed() { if (last) renderFeed(); if (config) renderLists(); }
+
+async function runArmed(key) {
+  clearTimeout(armTimer);
+  armed = null;
+  const [what, a, b] = key.split("|");
+  if (what === "resend") {
+    const x = itemByKey(a);
+    if (!x) return repaintArmed();
+    const kind = (sendKind.has(a) ? sendKind.get(a) : x.kind) || null;
+    busy.add(key); renderFeed();
+    try {
+      await api("POST", "/api/resend", { id: x.id, route: b, kind });
+      sendKind.delete(a);
+      toast(`Sent to ${b}${kind ? ` as ${kindLabel(kind)}` : ""}.`);
+    } catch (err) { toast(`Couldn’t send it. ${err.message}`); }
+    busy.delete(key);
+    await refresh();
+  } else if (what === "dismiss") {
+    const alerted = (last?.status?.problems ?? []).find((p) => p.key === a)?.alerted;
+    busy.add(key); renderFeed();
+    try {
+      await api("POST", "/api/dismiss", { key: a });
+      toast(`Dismissed.${alerted ? " Its alert closes too." : ""}`);
+    } catch (err) { toast(/not a problem/i.test(err.message) ? "That is no longer an open problem." : `Couldn’t dismiss it. ${err.message}`); }
+    busy.delete(key);
+    await refresh();
+  } else if (what === "delschedule" || what === "delplace") {
+    const list = what === "delschedule" ? "schedules" : "places", i = Number(a), was = config.rules[list][i];
+    if (!was) return repaintArmed();
+    if (!await save({ rules: { [list]: config.rules[list].filter((_, j) => j !== i) } }, null, list)) return repaintArmed();
+    toast(`Deleted ${was.name}.`);
+    // A form that is open goes on editing the entry it was opened for, which may have moved up.
+    if (list === "schedules" && editingSchedule != null) { if (i === editingSchedule) closeSchedule(); else if (i < editingSchedule) editingSchedule -= 1; }
+    if (list === "places" && editingPlace != null) { if (i === editingPlace) closePlace(); else if (i < editingPlace) editingPlace -= 1; }
+  }
+}
+
+document.addEventListener("click", async (e) => {
+  const two = e.target.closest("[data-arm]");
+  if (two) { if (armed === two.dataset.arm) await runArmed(two.dataset.arm); else arm(two.dataset.arm); return; }
+
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
+  const act = el.dataset.act;
+  if (act === "expand") {
+    // The whole row opens it, except its links and the buttons inside.
+    if (e.target.closest("a") || (e.target.closest("button") && !e.target.closest(".item-title"))) return;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return; // selecting text, not tapping
+    return toggleRow(el.dataset.key);
+  }
+  if (act === "transcript") {
+    const key = el.dataset.key;
+    if (transcriptOpen.has(key)) transcriptOpen.delete(key); else transcriptOpen.add(key);
+    return renderFeed();
+  }
+  if (act === "again") { const x = itemByKey(el.dataset.key); return x ? loadPreview(x.id, true) : null; }
+  if (act === "filter") { filter = el.dataset.filter; return last ? renderFeed() : null; }
+  if (act === "clear-filters") { filter = "all"; query = ""; $("#searchBox").value = ""; return renderFeed(); }
+  if (act === "retry") {
+    const id = `retry:${el.dataset.dest}|${el.dataset.key}`;
+    busy.add(id); renderNeeds(); renderFeed();
+    try { await api("POST", "/api/retry", { destination: el.dataset.dest, key: el.dataset.key }); toast("Trying again."); }
+    catch (err) { toast(`Couldn’t retry it. ${err.message}`); }
+    busy.delete(id);
+    return refresh();
+  }
+  if (act === "ov") return setOverride({ mode: el.dataset.route, kind: el.dataset.kind || null, minutes: overrideMinutes() });
+  if (act === "ov-add") {
+    const ov = last?.override;
+    return ov ? setOverride({ mode: ov.mode, kind: ov.kind ?? null, minutes: Math.min(1440, Math.max(5, Math.ceil((ov.until - clock()) / 60000) + 30)) }) : null;
+  }
+  if (act === "ov-end") return setOverride({ clear: true });
+  if (act === "edit-schedule") return openSchedule(Number(el.dataset.i));
+  if (act === "edit-place") return openPlace(Number(el.dataset.i));
+  if (act === "use-cluster") {
+    const c = clusters?.[Number(el.dataset.i)];
+    if (!c) return;
+    openPlace(null, { name: shortPlace(c.address), lat: c.lat, lng: c.lng, radiusMeters: 250, route: fallbackRoute() ?? routes()[0], mode: "hint" });
+    clusters = null;
+    return renderLists();
+  }
+  if (act === "close-clusters") { clusters = null; return renderLists(); }
+  if (act === "rm-tag") { el.closest(".tagrow").remove(); return tagsChanged(); }
+  if (act === "day") { const on = !el.classList.contains("on"); el.classList.toggle("on", on); el.setAttribute("aria-pressed", String(on)); }
+});
+
+$("#searchBox").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); if (last) renderFeed(); });
+
+$("#checkNow").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true; b.classList.add("busy");
+  try { await api("POST", "/api/sweep"); } catch (err) { toast(`Couldn’t check. ${err.message}`); }
+  setTimeout(() => { b.disabled = false; b.classList.remove("busy"); refresh(); }, 2000);
+});
+
+// ---- config
+/**
+ * Saves a change to the rules or settings. For a list (guard: "tags", "schedules" or "places") the
+ * whole list is sent, so first make sure nobody changed it since this page read it.
+ */
+async function save(patch, msgEl, guard = null) {
+  // With no line to write on (a delete from a list), only a failure is said, as a toast.
+  const tell = (text, cls) => { if (msgEl) say(msgEl, text, cls); else if (cls === "err") toast(text); };
+  tell("Saving…");
+  try {
+    if (guard && !same((await api("GET", "/api/config")).rules?.[guard], config.rules[guard])) {
+      throw new Error("These were changed somewhere else since this page read them. Reload the page, then make your change again.");
+    }
+    config = await api("PUT", "/api/config", patch);
+    if (guard === "tags") tagsDirty = false;
+    if (!guard) settingsDirty = false;
+    renderConfig();
+    tell("Saved. In effect now.", "ok");
+    return true;
+  } catch (err) {
+    tell(err.message.replace(/\brules\.(?:tags|schedules|places)\[\d+\](?: \(([^)\n]*)\))?: /g, (m, name) => (name ? `${name}: ` : "")), "err");
+    return false;
+  }
+}
+
+const editing = () => tagsDirty || settingsDirty || !$("#scheduleForm").hidden || !$("#placeForm").hidden;
+/** Reads the rules again, in case they were changed on another device or in the file. Never while something is being edited. */
+async function rereadConfig() {
+  if (!config || editing()) return;
+  let fresh;
+  try { fresh = await api("GET", "/api/config"); } catch { return; }
+  if (editing() || same(fresh, config)) return;
+  config = fresh;
+  renderConfig();
+}
+
+const delButton = (key) => `<button type="button" class="link danger ${armed === key ? "armed" : ""}" data-arm="${key}" data-fk="${key}">${armed === key ? "Tap again to delete" : "Delete"}</button>`;
+
+// The lists on Rules: schedules, places, and Bee's locations to pick from.
+function renderLists() {
+  const who = decider(), schedules = config.rules.schedules ?? [];
+  paint($("#scheduleList"), schedules.length ? `<div class="card list">${schedules.map((s, i) => {
+    const st = scheduleState(s);
+    const bits = [
+      s.from || s.to ? (s.from ? fmtRange(s.from, s.to ?? s.from) : `until ${fmtRange(s.to, s.to)}`) : "",
+      s.days?.length ? fmtDays(s.days) : "",
+      s.hours ? s.hours.split("-").map((x) => fmtHM(x.trim())).join("–") : "all day",
+      s.timeZone ? s.timeZone.replace(/_/g, " ") : "",
+      s.near ? `within ${s.near.radiusMeters} m of the venue` : "",
+      who ? (s.filterNoise !== false ? "background noise skipped" : "keeps everything") : "",
+    ].filter(Boolean);
+    return `<div class="entry">
+      <div class="entry-t">${esc(s.name)} <span class="badge ${st.cls}">${st.label}</span></div>
+      <div class="entry-a"><button type="button" class="link" data-act="edit-schedule" data-i="${i}" data-fk="es:${i}">Edit</button>${delButton(`delschedule|${i}`)}</div>
+      <div class="entry-m">${routeChip(s.route)}${kindChip(s.kind)}${esc(bits.join(" · "))}</div></div>`;
+  }).join("")}</div>` : `<div class="card empty"><b>No schedules yet</b><p>Add a trade show, or your office hours, and everything you record then goes to one route.</p></div>`);
+
+  const places = config.rules.places ?? [];
+  paint($("#placeList"), places.length ? `<div class="card list">${places.map((p, i) => {
+    const force = p.mode === "force";
+    const what = force ? `Everything here goes to ${p.route}${p.kind ? ` as ${kindLabel(p.kind)}` : ""}${who && p.filterNoise !== false ? ", background noise skipped" : ""}`
+      : who === "Claude" ? `Leans Claude toward ${p.route}` : who ? `Tells your classifier it’s usually ${p.route}` : `Goes to ${p.route} when no other rule says`;
+    return `<div class="entry">
+      <div class="entry-t">${esc(p.name)} <span class="badge ${force ? "soon" : ""}">${force ? "Force" : "Hint"}</span></div>
+      <div class="entry-a"><button type="button" class="link" data-act="edit-place" data-i="${i}" data-fk="ep:${i}">Edit</button>${delButton(`delplace|${i}`)}</div>
+      <div class="entry-m">${routeChip(p.route)}${esc(what)} · within ${esc(p.radiusMeters ?? 250)} m of ${esc(Number(p.lat).toFixed(4))}, ${esc(Number(p.lng).toFixed(4))}</div></div>`;
+  }).join("")}</div>` : `<div class="card empty"><b>No places yet</b><p>Save home or the office, so a conversation recorded there has somewhere to go when nothing else says.</p></div>`);
+
+  const box = $("#clusterBox");
+  box.hidden = !clusters;
+  if (clusters) {
+    paint(box, clusters.length ? clusters.map((c, i) => `<div class="entry pick">
+      <div class="entry-t">${esc(shortPlace(c.address) || `${Number(c.lat).toFixed(4)}, ${Number(c.lng).toFixed(4)}`)}</div>
+      <div class="entry-a"><button type="button" data-act="use-cluster" data-i="${i}">Use</button></div>
+      <div class="entry-m" style="grid-column: 1">${esc(plural(c.visits ?? 0, "visit"))}${c.lastVisitAt ? ` · last ${esc(ago(c.lastVisitAt))}` : ""}</div></div>`).join("")
+      + `<div class="entry" style="padding-block: 4px"><span></span><button type="button" class="link" data-act="close-clusters">Close</button></div>`
+      : `<div class="empty"><b>Bee has no frequent locations yet</b><button type="button" data-act="close-clusters">Close</button></div>`);
+  }
+}
+
+/** The sentences that depend on the config: who decides, how many words, which parts apply. */
+function renderWords() {
+  const who = decider(), fb = fallbackRoute(), r = config.rules;
+  paint($("#tagsIntro"), `Say a tag to decide where a conversation goes. A skip tag works anywhere in the conversation. The others work in the first or last ${esc(r.tagWindowWords)} words, also when Bee hears “b” or “be” for “bee”, and they let short memos through.`);
+  paint($("#placesIntro"), `A saved place helps with conversations that could go either way. <b>Hint</b> ${who === "Claude" ? "leans Claude toward a route without overriding a clear topic"
+    : who ? "tells your classifier where that place usually belongs" : "sends a conversation recorded there to the route when no tag, schedule or forced place says otherwise"}. <b>Force</b> sends everything recorded there to the route.`);
+  const tail = who === "Claude" ? `Otherwise Claude decides from Bee’s summary and what you wrote under <a href="#settings/general">About you</a>.`
+    : who ? "Otherwise your classifier decides." : fb ? `Otherwise it goes to ${esc(fb)}.` : "Otherwise it is skipped.";
+  paint($("#order"), `What wins, in order: a skip tag, another tag, a pause or a route picked on Activity, a schedule, a forced place. ${tail}${r.minWords > 0
+    ? ` A conversation shorter than ${esc(r.minWords)} words is skipped, unless a tag or Activity says where it goes.` : ""}`);
+  paint($("#aboutHint"), who === "Claude" ? "Helps Claude tell your routes apart when you don’t say a tag."
+    : who ? "Passed to your classifier with every question." : "Only a classifier reads this, and none is set up.");
+  paint($("#fallbackLabel"), who === "Claude" ? "When Claude isn’t sure, send to" : who ? "When your classifier isn’t sure, send to" : "When no rule places a conversation, send to");
+  for (const n of $$("[data-needs-classifier]")) n.hidden = !who;
+  $("#fallbackField").hidden = routes().length < 2;   // with one route there is nothing to choose
+  $("#modelField").hidden = r.classifier?.type !== "claude-cli";
+  const st = last?.status;
+  paint($("#about"), st ? `Bee Router ${esc(last.version ?? st.version ?? "")}, running since ${esc(stamp(st.startedAt))}${last.since ? `. It takes in what Bee recorded from ${esc(stamp(last.since))} on` : ""}.` : "");
+}
+
+function renderConfig() {
+  renderLists();
+  renderWords();
+  if (!tagsDirty) $("#tagList").innerHTML = (config.rules.tags ?? []).map((t, i) => tagRow(t, i)).join("");
+  if (!settingsDirty) {
+    const f = $("#settingsForm"), r = config.rules, model = r.classifier?.model || "sonnet";
+    f.about.value = config.about ?? "";
+    f.fallback.innerHTML = `${routeOptions(r.fallback)}<option value="" ${r.fallback == null ? "selected" : ""}>Nowhere: skip it</option>`;
+    f.minWords.value = r.minWords;
+    f.tagWindowWords.value = r.tagWindowWords;
+    f.finalizeGraceSeconds.value = config.bee.finalizeGraceSeconds;
+    f.pollSeconds.value = config.bee.pollSeconds;
+    f.model.innerHTML = [...MODELS, ...(MODELS.some(([v]) => v === model) ? [] : [[model, model]])]
+      .map(([v, l]) => `<option value="${esc(v)}" ${v === model ? "selected" : ""}>${esc(l)}</option>`).join("");
+  }
+  if (last) renderLive();
+}
+
+// ---- schedules
+const SCHEDULE_KEYS = ["name", "route", "kind", "filterNoise", "from", "to", "days", "hours", "timeZone", "near"];
+const zones = [...new Set(["America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "Europe/London", "Europe/Berlin", "Asia/Tokyo",
+  ...(Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [])])];
+$("#zones").innerHTML = zones.map((z) => `<option value="${esc(z)}">`).join("");
+$("#dayPick").innerHTML = WEEK.map(([d, l]) => `<button type="button" class="pill" data-act="day" data-day="${d}" aria-pressed="false">${l}</button>`).join("");
+
+const reveal = (form) => { form.hidden = false; form.scrollIntoView({ block: "nearest", behavior: "smooth" }); form.elements[0].focus({ preventScroll: true }); };
+const coords = (text) => {
+  const m = String(text).match(/(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/);
+  return m && Math.abs(Number(m[1])) <= 90 && Math.abs(Number(m[2])) <= 180 ? { lat: Number(m[1]), lng: Number(m[2]) } : null;
+};
+/** The kind picker of a form: hidden when the config names no kinds and this entry has none. */
+function fillKind(form, field, kind) {
+  form.kind.innerHTML = kindOptions(kind ?? "");
+  field.hidden = !Object.keys(kinds()).length && !kind;
+}
+
+function openSchedule(i) {
+  editingSchedule = i;
+  const f = $("#scheduleForm"), s = i == null ? { route: routes()[0] } : config.rules.schedules[i];
+  $("#addSchedule").hidden = true; say($("#scheduleMsg"), "");
+  f.name.value = s.name ?? ""; f.from.value = s.from ?? ""; f.to.value = s.to ?? "";
+  f.route.innerHTML = routeOptions(s.route); fillKind(f, $("#scheduleKindField"), s.kind); f.timeZone.value = s.timeZone ?? "";
+  for (const b of $$("#dayPick button")) { const on = (s.days ?? []).includes(b.dataset.day); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+  const [o, c] = (s.hours ?? "").split("-").map((x) => x.trim()); f.open.value = o ?? ""; f.close.value = c ?? "";
+  f.near.value = s.near ? `${s.near.lat}, ${s.near.lng}` : ""; f.radius.value = s.near?.radiusMeters ?? 800;
+  f.filterNoise.checked = s.filterNoise !== false;
+  reveal(f);
+}
+function closeSchedule() { $("#scheduleForm").hidden = true; $("#addSchedule").hidden = false; editingSchedule = null; }
+$("#addSchedule").addEventListener("click", () => openSchedule(null));
+$("#cancelSchedule").addEventListener("click", closeSchedule);
+$("#scheduleForm").addEventListener("input", (e) => { if (e.target.name === "from" && !e.currentTarget.to.value) e.currentTarget.to.value = e.target.value; });
+$("#scheduleForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.currentTarget, msg = $("#scheduleMsg"), fail = (text) => say(msg, text, "err");
+  const old = editingSchedule == null ? null : config.rules.schedules[editingSchedule];
+  const days = $$("#dayPick .on").map((b) => b.dataset.day).sort((a, b) => DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b));
+  const from = f.from.value || null, to = f.to.value || null;
+  let near = null;
+  if (f.near.value.trim()) {
+    near = coords(f.near.value);
+    if (!near) return fail("Coordinates look like 42.1015, -72.5898: latitude, then longitude.");
+    near.radiusMeters = Number(f.radius.value) || 800;
+  }
+  if (Boolean(f.open.value) !== Boolean(f.close.value)) return fail("Give both hours, or neither.");
+  if (f.timeZone.value.trim()) {
+    try { new Intl.DateTimeFormat("en", { timeZone: f.timeZone.value.trim() }); }
+    catch { return fail("That isn’t a time zone. Pick one from the list, like America/Chicago, or leave it empty."); }
+  }
+  if (from && to && to < from) return fail("It ends before it starts. Fix the dates.");
+  if (!from && !to && !days.length && !f.open.value && !near) return fail("Give it dates, days, hours or a venue. One that is always on is what the fallback under Settings is for.");
+
+  // Keys this form doesn't know are kept, and nothing is written for a part that was left empty.
+  const s = { ...without(old, SCHEDULE_KEYS), name: f.name.value.trim(), route: f.route.value };
+  if (f.kind.value) s.kind = f.kind.value;
+  if (!$("[data-needs-classifier]", f).hidden) { if (!f.filterNoise.checked) s.filterNoise = false; else if (old && "filterNoise" in old) s.filterNoise = true; }
+  else if (old && "filterNoise" in old) s.filterNoise = old.filterNoise;
+  if (from) s.from = from;
+  if (to && to !== from) s.to = to;
+  if (days.length) s.days = days;
+  if (f.open.value) s.hours = `${f.open.value}-${f.close.value}`;
+  if (f.timeZone.value.trim()) s.timeZone = f.timeZone.value.trim();
+  if (near) s.near = near;
+
+  let schedules = [...(config.rules.schedules ?? [])];
+  if (old) schedules[editingSchedule] = s;
+  else {
+    // The first one that matches wins, so a new one with dates goes ahead of the weekly ones, in date order.
+    const start = s.from ?? s.to;
+    const at = start ? schedules.findIndex((o) => !(o.from || o.to) || (o.from ?? o.to) > start) : -1;
+    schedules = at < 0 ? [...schedules, s] : [...schedules.slice(0, at), s, ...schedules.slice(at)];
+  }
+  if (await save({ rules: { schedules } }, msg, "schedules")) closeSchedule();
+});
+
+// ---- places
+const PLACE_KEYS = ["name", "lat", "lng", "radiusMeters", "route", "mode", "kind", "filterNoise"];
+function openPlace(i, prefill = null) {
+  editingPlace = i;
+  const f = $("#placeForm");
+  const p = prefill ?? (i == null ? { route: fallbackRoute() ?? routes()[0], mode: "hint", radiusMeters: 250 } : config.rules.places[i]);
+  $("#addPlace").hidden = true; say($("#placeMsg"), "");
+  f.name.value = p.name ?? "";
+  f.coords.value = p.lat != null && p.lng != null ? `${Number(p.lat).toFixed(6)}, ${Number(p.lng).toFixed(6)}` : "";
+  f.radius.value = p.radiusMeters ?? 250;
+  f.route.innerHTML = routeOptions(p.route ?? routes()[0]);
+  f.mode.value = p.mode ?? "hint";
+  fillKind(f, $("#placeKindField"), p.kind);
+  f.filterNoise.checked = p.filterNoise !== false;
+  reveal(f);
+}
+function closePlace() { $("#placeForm").hidden = true; $("#addPlace").hidden = false; editingPlace = null; }
+$("#addPlace").addEventListener("click", () => openPlace(null));
+$("#cancelPlace").addEventListener("click", closePlace);
+$("#importClusters").addEventListener("click", async (e) => {
+  const btn = e.currentTarget, label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Asking Bee…";
+  try { clusters = (await api("GET", "/api/bee/locations")).clusters ?? []; renderLists(); $("#clusterBox").scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+  catch (err) { toast(`Couldn’t get Bee’s locations. ${err.message}`); }
+  btn.disabled = false; btn.textContent = label;
+});
+$("#placeForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.currentTarget, msg = $("#placeMsg");
+  const old = editingPlace == null ? null : config.rules.places[editingPlace];
+  const at = coords(f.coords.value), radius = Number(f.radius.value) || 250;
+  if (!at) return say(msg, "Coordinates look like 42.1200, -72.5500: latitude, then longitude.", "err");
+  if (radius < 20) return say(msg, "Make it at least 20 meters wide.", "err");
+  const p = { ...without(old, PLACE_KEYS), name: f.name.value.trim(), lat: at.lat, lng: at.lng, radiusMeters: radius, route: f.route.value, mode: f.mode.value };
+  if (f.kind.value) p.kind = f.kind.value;
+  if (!$("[data-needs-classifier]", f).hidden) { if (!f.filterNoise.checked) p.filterNoise = false; else if (old && "filterNoise" in old) p.filterNoise = true; }
+  else if (old && "filterNoise" in old) p.filterNoise = old.filterNoise;
+  const places = [...(config.rules.places ?? [])];
+  if (old) places[editingPlace] = p; else places.push(p);
+  if (await save({ rules: { places } }, msg, "places")) closePlace();
+});
+
+// ---- tags
+const TAG_KEYS = ["phrases", "skip", "route", "kind"];
+function tagRow(t, i = "") {
+  const cur = t.skip ? "skip" : `${t.route ?? ""}|${t.kind ?? ""}`, ks = Object.keys(kinds());
+  const opts = [["skip", "Skip it (off the record)"], ...routes().flatMap((r) => [[`${r}|`, r], ...ks.map((k) => [`${r}|${k}`, `${r}, as ${kindLabel(k)}`])])];
+  if (!opts.some(([v]) => v === cur)) opts.push([cur, `${t.route}${t.kind ? `, as ${kindLabel(t.kind)}` : ""}`]);
+  return `<div class="tagrow" data-i="${esc(i)}">
+    <label class="field"><span>When you say</span><input class="phr" value="${esc((t.phrases ?? []).join(", "))}" placeholder="phrases, with commas between" autocapitalize="off" autocomplete="off"></label>
+    <label class="field"><span>It goes to</span><select class="dest">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+    <button type="button" class="link danger" data-act="rm-tag">Remove</button></div>`;
+}
+function readTags() {
+  return $$("#tagList .tagrow").map((row) => {
+    const keep = row.dataset.i === "" ? {} : without(config.rules.tags[Number(row.dataset.i)], TAG_KEYS);
+    const phrases = $(".phr", row).value.split(",").map((s) => s.trim()).filter(Boolean);
+    const d = $(".dest", row).value, cut = d.indexOf("|");
+    if (cut < 0) return { ...keep, phrases, skip: true };
+    return { ...keep, phrases, route: d.slice(0, cut), ...(d.slice(cut + 1) ? { kind: d.slice(cut + 1) } : {}) };
+  });
+}
+function tagsChanged() { tagsDirty = true; say($("#tagMsg"), "Not saved yet."); }
+$("#tagList").addEventListener("input", tagsChanged);
+$("#addTag").addEventListener("click", () => {
+  if (!routes().length) return say($("#tagMsg"), "No route takes conversations yet. Add one in the config file first.", "err");
+  $("#tagList").insertAdjacentHTML("beforeend", tagRow({ phrases: [], route: routes()[0] }));
+  $("#tagList .tagrow:last-child .phr").focus();
+  tagsChanged();
+});
+$("#saveTags").addEventListener("click", () => {
+  const tags = readTags();
+  if (tags.some((t) => !t.phrases.length)) return say($("#tagMsg"), "Every tag needs at least one phrase. Fill it in, or remove the row.", "err");
+  if (same(tags, config.rules.tags)) { tagsDirty = false; return say($("#tagMsg"), "Nothing to save: the tags are as they were."); }
+  save({ rules: { tags } }, $("#tagMsg"), "tags");
+});
+
+// ---- settings: only what changed is sent
+$("#settingsForm").addEventListener("input", () => { settingsDirty = true; say($("#setMsg"), "Not saved yet."); });
+$("#settingsForm").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const f = ev.currentTarget, msg = $("#setMsg"), r = config.rules, patch = {}, rules = {}, bee = {};
+  const num = (el) => (el.value.trim() === "" ? NaN : Number(el.value));
+  const numbers = { minWords: num(f.minWords), tagWindowWords: num(f.tagWindowWords), finalizeGraceSeconds: num(f.finalizeGraceSeconds), pollSeconds: num(f.pollSeconds) };
+  if (Object.values(numbers).some((n) => !Number.isFinite(n))) return say(msg, "Fill in every number, then save again.", "err");
+  if (f.about.value.trim() !== (config.about ?? "")) patch.about = f.about.value.trim();
+  if (!$("#fallbackField").hidden && (f.fallback.value || null) !== (r.fallback ?? null)) rules.fallback = f.fallback.value || null;
+  if (numbers.minWords !== r.minWords) rules.minWords = numbers.minWords;
+  if (numbers.tagWindowWords !== r.tagWindowWords) rules.tagWindowWords = numbers.tagWindowWords;
+  if (!$("#modelField").hidden && f.model.value !== (r.classifier?.model || "sonnet")) rules.classifier = { model: f.model.value };
+  if (numbers.finalizeGraceSeconds !== config.bee.finalizeGraceSeconds) bee.finalizeGraceSeconds = numbers.finalizeGraceSeconds;
+  if (numbers.pollSeconds !== config.bee.pollSeconds) bee.pollSeconds = numbers.pollSeconds;
+  if (Object.keys(rules).length) patch.rules = rules;
+  if (Object.keys(bee).length) patch.bee = bee;
+  if (!Object.keys(patch).length) { settingsDirty = false; return say(msg, "Nothing to save: the settings are as they were."); }
+  save(patch, msg);
+});
+
+// ---- destinations
+function renderDestinations() {
+  const list = dests();
+  if (destCheck && Date.now() - destCheck.at > 10 * 60_000) destCheck = null;   // a check says how things were then, not now
+  $("#alertTest").hidden = !list.some((d) => d.alerts);
+  paint($("#destList"), list.length ? list.map((d) => {
+    const t = destCheck?.results?.find((x) => x.name === d.name), ready = t ? t.ready : d.ready;
+    const down = !t && d.ready && hasProblem(`dest:${d.name}`);   // set up, but the last delivery couldn't reach it
+    const uses = [...(d.routes ?? []).map(routeChip), d.alerts ? `<span class="badge">Alerts</span>` : ""].filter(Boolean).join("");
+    return `<div class="dst">
+      <div class="dst-t">${esc(d.name)}${d.label && d.label !== d.name ? `<span>${esc(d.label)}</span>` : ""}</div>
+      <div class="dst-s"><span class="dot ${down ? "bad" : ready ? "ok" : t ? "bad" : "warn"}"></span><span>${down ? "Isn’t answering. What goes to it waits." : esc(cap(t ? t.detail : d.detail))}</span></div>
+      <div class="dst-u">${uses ? `Used by${uses}` : "Nothing sends to it."}</div></div>`;
+  }).join("") : `<div class="empty"><b>No destinations yet</b><p>Add one to the config file, then restart the router.</p></div>`);
+}
+$("#checkDest").addEventListener("click", async (e) => {
+  const btn = e.currentTarget, msg = $("#destMsg");
+  btn.disabled = true; say(msg, "Checking…");
+  try {
+    destCheck = { ...(await api("POST", "/api/check")), at: Date.now() };
+    say(msg, destCheck.ok ? `All good at ${timeOf(Date.now())}.` : `Checked at ${timeOf(Date.now())}. Not everything is ready: see above.`, destCheck.ok ? "ok" : "err");
+  } catch (err) { say(msg, `Couldn’t check. ${err.message}`, "err"); }
+  btn.disabled = false;
+  refresh();
+});
+$("#alertTest").addEventListener("click", async (e) => {
+  const btn = e.currentTarget, msg = $("#destMsg");
+  btn.disabled = true; say(msg, "Sending a test alert…");
+  try {
+    const r = await api("POST", "/api/alert-test");
+    if (r.ok) say(msg, `Test alert sent${r.label ? ` (${r.label})` : ""}. It closes itself.`, "ok");
+    else say(msg, r.opened ? "The test alert went out, but it couldn’t be closed again. The log says why." : "The test alert couldn’t be sent. The log says why.", "err");
+  } catch (err) { say(msg, `Couldn’t send it. ${err.message}`, "err"); }
+  btn.disabled = false;
+  refresh();
+});
+
+// ---- start
+async function boot() {
+  try { config = await api("GET", "/api/config"); }
+  catch (err) { offline = true; refusal = refusalOf(err); renderLive(); setTimeout(boot, 3000); return; }
+  await refresh();
+  renderConfig();
+  navigate();
+  setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); rereadConfig(); } });
+}
+navigate();
+boot();
+</script>
+</body>
+</html>

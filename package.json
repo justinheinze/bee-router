@@ -1,0 +1,43 @@
+{
+  "name": "bee-router",
+  "version": "0.1.0",
+  "description": "Sends each finished Bee conversation where it belongs: a webhook, an agent, a folder, an MCP tool. Rules, a queue with retries, and a console.",
+  "type": "module",
+  "bin": {
+    "bee-router": "bin/bee-router.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "schema",
+    "examples",
+    "samples",
+    "recipes",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "bee",
+    "wearable",
+    "webhook",
+    "router",
+    "n8n",
+    "mcp",
+    "agent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/justinheinze/bee-router.git"
+  },
+  "homepage": "https://github.com/justinheinze/bee-router#readme",
+  "bugs": {
+    "url": "https://github.com/justinheinze/bee-router/issues"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

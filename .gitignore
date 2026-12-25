@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+
+# A config tried out from the checkout itself, with its settings and its data.
+/bee-router.json
+/.env
+/data/

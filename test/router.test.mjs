@@ -1,0 +1,1402 @@
+// The engine, end to end: a pretend Bee account, local receivers, and a clock the test moves.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { statSync, existsSync, readdirSync, appendFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRouter } from "../src/router.mjs";
+import { conv, said, words, sampleRaw, receiver, project, until, sleep, T0, EXPO, VENUE, FAKE_MCP, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "./helpers.mjs";
+
+const MIN = 60_000;
+const ENV = { DOCS_TOKEN: "tok-1234567890", HERMES_SECRET: "hermes-secret-9", TASKS_API_KEY: "tasks-key-4242" };
+
+/** A work route to a document webhook, and a personal route to an agent and an archive folder. */
+function configFor(docs, agent, change = (c) => c) {
+  const c = sampleRaw();
+  c.destinations = {
+    docs: {
+      type: "webhook", url: `${docs.url}/exec`,
+      body: { id: "{{id}}", title: "{{doc.title}}", blocks: "{{doc.blocks}}", force: "{{resend}}", subfolder: "{{doc.subfolder}}", token: "${DOCS_TOKEN}" },
+      response: { ok: "ok", error: "error", link: "url" },
+    },
+    agent: { type: "hermes", url: `${agent.url}/webhooks/bee`, secret: "${HERMES_SECRET}", stateDb: "hermes-state.db" },
+    archive: { type: "file", dir: "archive/Personal" },
+  };
+  c.routes = { Work: { to: "docs" }, Personal: { to: ["agent", "archive"] } };
+  return change(c) ?? c;
+}
+
+async function setup({ change, env = ENV, world = {}, options = {} } = {}) {
+  const docs = await receiver(() => ({ body: { ok: true, url: "https://docs.example.com/d/abc" } }));
+  const agent = await receiver(() => ({ status: 202, body: { status: "accepted" } }));
+  const p = project({ config: configFor(docs, agent, change), env, world });
+  const clock = { t: T0 };
+  const routers = [];
+  const make = (opts = {}) => {
+    const r = createRouter(p.load(), { now: () => clock.t, echo: false, ...options, ...opts });
+    routers.push(r);
+    return r;
+  };
+  const cleanup = async () => { for (const r of routers) r.stop(); await docs.close(); await agent.close(); p.cleanup(); };
+  /** Adds a conversation that started a minute after "now" and puts the clock after its end. */
+  const record = (c) => {
+    const start = clock.t + MIN;
+    const full = { ...c, start_time: start, end_time: start + 10 * MIN };
+    full.transcriptions = (full.transcriptions ?? []).map((t) => ({ ...t, utterances: t.utterances.map((u, i) => ({ ...u, spoken_at: start + (i + 1) * 5000 })) }));
+    p.setWorld((w) => { w.conversations.push(full); });
+    clock.t = start + 15 * MIN;
+    return full;
+  };
+  return { docs, agent, p, clock, make, cleanup, record };
+}
+
+const key = (id) => `conversation-${id}`;
+
+/** A receiver that holds each request until the test answers it. */
+async function held() {
+  const requests = [], open = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", () => {
+      requests.push({ json: JSON.parse(body) });
+      open.push((status = 200, out = { ok: true }) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(out)); });
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`, requests,
+    answer: (...a) => open.shift()(...a),
+    close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }),
+  };
+}
+const journal = (p) => p.read("data", "deliveries.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+const queued = (p, dest) => { try { return readdirSync(join(p.dir, "data", "queue", dest)).filter((f) => f.endsWith(".json")); } catch { return []; } };
+
+test("the first run starts from now: what Bee already has is left alone, unless asked to go back", async () => {
+  const old = conv({ id: 4000, start_time: T0 - 60 * MIN, end_time: T0 - 50 * MIN });
+  const s = await setup({ world: { conversations: [old] } });
+  try {
+    const r = s.make();
+    await r.once();
+    assert.equal(r.state().since, T0);
+    assert.deepEqual(r.state().items, {});
+    assert.equal(s.agent.requests.length, 0);
+    assert.equal(statSync(join(s.p.dir, "data", "state.json")).mode & 0o777, 0o600);
+    assert.equal(statSync(join(s.p.dir, "data")).mode & 0o777, 0o700);
+    // A second router on the same data keeps the same starting point.
+    s.clock.t += 5 * MIN;
+    const again = s.make();
+    await again.once();
+    assert.equal(again.state().since, T0);
+  } finally { await s.cleanup(); }
+
+  const b = await setup({ world: { conversations: [old] } });
+  try {
+    const r = b.make({ backfill: true });
+    await r.once();
+    assert.equal(r.state().since, T0 - 90 * 86_400_000);   // as far back as delivery.historyDays
+    assert.equal(r.state().items[key(4000)].route, "Personal");
+    assert.equal(b.agent.requests.length, 1);
+  } finally { await b.cleanup(); }
+});
+
+test("a look at Bee reads one page on a quiet day, and goes all the way back once an hour", async () => {
+  const HOUR = 60 * MIN;
+  // 230 conversations over the last days: more than two of the largest pages Bee gives.
+  const all = Array.from({ length: 230 }, (_, i) => conv({ id: 3000 + i, start_time: T0 - (i + 1) * HOUR, end_time: T0 - (i + 1) * HOUR + 10 * MIN }));
+  let lists = [];
+  // Bee's list as the CLI gives it (newest first, in pages), without starting a process for each call.
+  const bee = {
+    async json(...args) {
+      const [group, verb, ...rest] = args.map(String);
+      const flag = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
+      if (group === "conversations" && verb === "list") {
+        lists.push(rest.join(" "));
+        const limit = Number(flag("--limit")), from = Number(flag("--cursor") ?? 0);
+        const sorted = [...all].sort((a, b) => b.start_time - a.start_time);
+        return { conversations: sorted.slice(from, from + limit), next_cursor: from + limit < sorted.length ? String(from + limit) : null, timezone: "America/Chicago" };
+      }
+      if (group === "conversations" && verb === "get") return { conversation: all.find((c) => String(c.id) === rest[0]) ?? null };
+      throw new Error(`not expected: bee ${args.join(" ")}`);
+    },
+  };
+  const s = await setup({ options: { bee } });
+  const look = async (r) => { lists = []; await r.once(); return lists; };
+  try {
+    // Asked to go back on its first run, it takes in all of them, not only the newest pages.
+    const r = s.make({ backfill: true });
+    assert.deepEqual(await look(r), ["--limit 100", "--limit 100 --cursor 100", "--limit 100 --cursor 200"]);
+    assert.equal(Object.keys(r.state().items).length, 230);
+    assert.equal(s.agent.requests.length, 230);
+
+    // Nothing new: one small page.
+    s.clock.t += 2 * MIN;
+    assert.deepEqual(await look(r), ["--limit 20"]);
+
+    // Something new: its page, then the next one, which has nothing new on it.
+    all.push(conv({ id: 3500, start_time: s.clock.t, end_time: s.clock.t + 10 * MIN }));
+    s.clock.t += 15 * MIN;
+    assert.deepEqual(await look(r), ["--limit 20", "--limit 20 --cursor 20"]);
+    assert.equal(r.state().items[key(3500)].to.agent.status, "delivered");
+
+    // A recording that reaches Bee days late sits far down the list: the hourly look back finds it.
+    all.push(conv({ id: 3600, start_time: T0 - 100 * HOUR - 30 * MIN, end_time: T0 - 100 * HOUR - 20 * MIN }));
+    s.clock.t += 2 * MIN;
+    assert.deepEqual(await look(r), ["--limit 20"]);
+    assert.equal(r.state().items[key(3600)], undefined);
+    s.clock.t += HOUR;
+    assert.deepEqual(await look(r), ["--limit 100", "--limit 100 --cursor 100", "--limit 100 --cursor 200"]);
+    assert.equal(r.state().items[key(3600)].to.agent.status, "delivered");
+    assert.equal(s.agent.requests.length, 232);
+
+    // A router started later on the same data knows when the last look back was.
+    s.clock.t += 2 * MIN;
+    assert.deepEqual(await look(s.make()), ["--limit 20"]);
+  } finally { await s.cleanup(); }
+});
+
+test("a finished conversation goes to every destination of its route, once", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    const c = s.record(conv({ id: 5001 }));
+    await r.once();
+
+    // The agent got Hermes's body, signed.
+    assert.equal(s.agent.requests.length, 1);
+    const [req] = s.agent.requests;
+    assert.equal(req.url, "/webhooks/bee");
+    assert.equal(req.json.event_type, "bee.conversation");
+    assert.equal(req.json.id, "5001");
+    assert.equal(req.json.why, "no rule matched");
+    assert.equal(req.json.minutes, 10);
+    assert.match(req.json.transcript, /^Sam: Thanks for stopping by/);
+    const ts = req.headers["x-webhook-timestamp"];
+    assert.equal(req.headers["x-webhook-signature-v2"], createHmac("sha256", "hermes-secret-9").update(`${ts}.${req.body}`).digest("hex"));
+
+    // The archive got a private Markdown file.
+    const day = new Date(c.start_time).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+    const file = join(s.p.dir, "archive", "Personal", `${day}-5001-chat-with-acme-logistics-lead-about-edi.md`);
+    assert.match(readFileSync(file, "utf8"), /^# Chat with Acme logistics lead about EDI\n\n- \*\*Conversation ID:\*\* 5001\n/);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.equal(s.docs.requests.length, 0);
+
+    const item = r.state().items[key(5001)];
+    assert.equal(item.route, "Personal");
+    assert.equal(item.why, "no rule matched");
+    assert.equal(item.title, "Chat with Acme logistics lead about EDI");
+    assert.equal(item.minutes, 10);
+    assert.equal(item.words, 31);
+    assert.equal(item.to.agent.status, "delivered");
+    assert.equal(item.to.agent.detail, "Hermes accepted it");
+    assert.equal(item.to.archive.status, "delivered");
+    assert.equal(item.to.archive.link, file);
+    assert.deepEqual(queued(s.p, "agent"), []);
+    assert.deepEqual(queued(s.p, "archive"), []);
+    assert.deepEqual(journal(s.p).map((j) => `${j.key} ${j.destination} ${j.status} ${j.attempt}`), ["conversation-5001 agent delivered 1", "conversation-5001 archive delivered 1"]);
+
+    // Looking again changes nothing.
+    s.clock.t += 5 * MIN;
+    await r.once();
+    await s.make().once();
+    assert.equal(s.agent.requests.length, 1);
+    assert.equal(journal(s.p).length, 2);
+
+    const snap = r.snapshot();
+    assert.equal(snap.activity.length, 1);
+    const row = snap.activity[0];
+    assert.equal(row.status, "delivered");
+    assert.equal(row.route, "Personal");
+    assert.deepEqual(row.deliveries.map((d) => `${d.destination}:${d.status}`), ["agent:delivered", "archive:delivered"]);
+    assert.equal(row.deliveries[0].label, `Hermes · 127.0.0.1:${s.agent.port}`);
+    assert.ok(row.deliveredAt);
+    assert.deepEqual(snap.waiting, []);
+    assert.deepEqual(snap.failed, []);
+    assert.deepEqual(snap.routes, [
+      { name: "Work", on: ["conversation"], to: ["docs"], ready: true, missing: [] },
+      { name: "Personal", on: ["conversation"], to: ["agent", "archive"], ready: true, missing: [] },
+    ]);
+    assert.deepEqual(snap.kinds, { prospect: "Prospect / Lead", memo: "Quick voice memo" });
+  } finally { await s.cleanup(); }
+});
+
+test("a spoken tag sends it to the work document with its kind; a schedule files it in a subfolder", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(said("Bee prospect. Just talked with Robin at Globex about testing next month.", { id: 5002 }));
+    await r.once();
+    const sent = s.docs.requests[0].json;
+    assert.equal(sent.id, "5002");
+    assert.match(sent.title, /^Prospect · \d{4}-\d{2}-\d{2} · Chat with Acme logistics lead about EDI$/);
+    assert.strictEqual(sent.force, false);
+    assert.strictEqual(sent.subfolder, null);
+    assert.equal(sent.token, "tok-1234567890");
+    assert.ok(sent.blocks.some((b) => b.type === "kv" && b.label === "Type" && b.text === "Prospect / Lead"));
+    const item = r.state().items[key(5002)];
+    assert.equal(item.route, "Work");
+    assert.equal(item.kind, "prospect");
+    assert.equal(item.why, 'said "bee prospect"');
+    assert.equal(item.to.docs.link, "https://docs.example.com/d/abc");
+    assert.equal(s.agent.requests.length, 0);
+  } finally { await s.cleanup(); }
+
+  // During the expo, at the venue.
+  const e = await setup();
+  try {
+    e.clock.t = EXPO - 5 * MIN;
+    const r = e.make();
+    await r.once();
+    e.p.setWorld((w) => { w.conversations.push(conv({ id: 5003, start_time: EXPO, end_time: EXPO + 10 * MIN, primary_location: VENUE })); });
+    e.clock.t = EXPO + 15 * MIN;
+    await r.once();
+    const sent = e.docs.requests[0].json;
+    assert.equal(sent.subfolder, "Trade Expo 2027");
+    assert.equal(sent.title, "Prospect · 2027-02-07 · Chat with Acme logistics lead about EDI");
+    assert.equal(r.state().items[key(5003)].why, "during Trade Expo 2027");
+    assert.equal(r.state().items[key(5003)].kind, "prospect");
+  } finally { await e.cleanup(); }
+});
+
+test("what is skipped is remembered, with the reason", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(said("Hello there, how are you?", { id: 6001 }));
+    s.record(said(`Bee work. ${words(40)} this part is off the record ${words(40)}`, { id: 6002 }));
+    await r.once();
+    assert.equal(r.state().items[key(6001)].skipped, "only 5 words");
+    assert.equal(r.state().items[key(6002)].skipped, 'said "off the record"');
+    assert.equal(s.agent.requests.length + s.docs.requests.length, 0);
+    const rows = r.snapshot().activity;
+    assert.deepEqual(rows.map((x) => `${x.id}:${x.status}:${x.skipped}`), ['6002:skipped:said "off the record"', "6001:skipped:only 5 words"]);
+    assert.deepEqual(rows[0].deliveries, []);
+  } finally { await s.cleanup(); }
+});
+
+test("a conversation waits until Bee has finished it, and for its final transcript", async () => {
+  const s = await setup({ change: (c) => { c.bee = { finalizeGraceSeconds: 120 }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    const start = s.clock.t + MIN;
+    s.p.setWorld((w) => { w.conversations.push(conv({ id: 7001, start_time: start, end_time: start + 5 * MIN, state: "PROCESSING" })); });
+    s.clock.t = start + 6 * MIN;
+    await r.once();
+    assert.equal(r.state().items[key(7001)], undefined);
+
+    // Marked done, but only the live transcript and no full summary yet, 20 seconds after it ended.
+    s.p.setWorld((w) => {
+      Object.assign(w.conversations[0], { state: "COMPLETED", summary: "", transcriptions: [{ id: 1, realtime: true, utterances: [{ id: 1, spoken_at: start + 1000, text: words(30) }] }] });
+    });
+    s.clock.t = start + 5 * MIN + 20_000;
+    await r.once();
+    assert.equal(r.state().items[key(7001)], undefined);
+    assert.match(r.LOG.at(-1), /#7001 waiting a moment for Bee to finish its transcript and summary/);
+    r.stop();   // drops the timer that would look again in 30 seconds
+
+    // Past the grace period: taken as it is.
+    s.clock.t = start + 5 * MIN + 130_000;
+    const later = s.make();
+    await later.once();
+    assert.equal(later.state().items[key(7001)].route, "Personal");
+    assert.equal(s.agent.requests[0].json.bee_summary, "Chat with Acme logistics lead about EDI");
+  } finally { await s.cleanup(); }
+});
+
+test("a delivery that fails is tried again later, then set aside, and Retry puts it back", async () => {
+  const s = await setup({ change: (c) => { c.delivery = { maxAttempts: 3, backoffSeconds: [60, 120] }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.docs.respond(() => ({ body: { ok: false, error: "the folder is gone" } }));
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5010 }));
+    await r.once();
+    assert.equal(s.docs.requests.length, 1);
+    assert.equal(r.state().attempts["docs/conversation-5010"], 1);
+    assert.equal(r.state().retryAfter["docs/conversation-5010"], s.clock.t + 60_000);
+    assert.equal(r.state().items[key(5010)].to.docs.status, "waiting");
+    assert.equal(r.state().items[key(5010)].to.docs.error, "docs said: the folder is gone");
+    let snap = r.snapshot();
+    assert.equal(snap.activity[0].status, "waiting");
+    assert.deepEqual(snap.waiting.map((w) => [w.key, w.destination, w.attempts, w.retryAt]), [["conversation-5010", "docs", 1, new Date(s.clock.t + 60_000).toISOString()]]);
+
+    // Too soon: not tried.
+    s.clock.t += 30_000;
+    await r.once();
+    assert.equal(s.docs.requests.length, 1);
+    // After the first wait, then after the second.
+    s.clock.t += 31_000;
+    await r.once();
+    assert.equal(s.docs.requests.length, 2);
+    assert.equal(r.state().retryAfter["docs/conversation-5010"], s.clock.t + 120_000);
+    s.clock.t += 121_000;
+    await r.once();
+    assert.equal(s.docs.requests.length, 3);
+    // The same delivery each time, for a receiver that wants to tell a retry from a new one.
+    assert.equal(new Set(s.docs.requests.map((q) => q.headers["idempotency-key"])).size, 1);
+
+    // Three attempts: set aside.
+    assert.deepEqual(queued(s.p, "docs"), []);
+    assert.ok(existsSync(join(s.p.dir, "data", "failed", "docs", "conversation-5010.json")));
+    assert.equal(r.state().items[key(5010)].to.docs.status, "failed");
+    assert.equal(r.state().retryAfter["docs/conversation-5010"], undefined);
+    snap = r.snapshot();
+    assert.equal(snap.activity[0].status, "failed");
+    assert.deepEqual(snap.failed, [{ key: "conversation-5010", type: "conversation", id: "5010", destination: "docs", title: "Chat with Acme logistics lead about EDI", error: "docs said: the folder is gone" }]);
+    assert.deepEqual(snap.status.problems.map((p) => p.key), ["failed:conversation-5010:docs"]);
+    assert.match(snap.status.problems[0].title, /^couldn't deliver "Chat with Acme logistics lead about EDI" to docs$/);
+    assert.deepEqual(journal(s.p).map((j) => `${j.status} ${j.attempt}`), ["retry 1", "retry 2", "failed 3"]);
+    s.clock.t += 60 * MIN;
+    await r.once();
+    assert.equal(s.docs.requests.length, 3);
+
+    // A restart remembers that it failed.
+    const restarted = s.make();
+    restarted.init();
+    assert.deepEqual(restarted.snapshot().status.problems.map((p) => p.key), ["failed:conversation-5010:docs"]);
+    restarted.stop();
+
+    // Fixed: Retry delivers it.
+    assert.throws(() => r.retry("docs", "conversation-9999"), /Not a failed delivery/);
+    assert.throws(() => r.retry("../../etc", "passwd"), /Not a failed delivery/);
+    s.docs.respond(() => ({ body: { ok: true, url: "https://docs.example.com/d/fixed" } }));
+    r.retry("docs", "conversation-5010");
+    await until(() => r.state().items[key(5010)].to.docs.status === "delivered", { what: "the retry to be delivered" });
+    assert.equal(r.state().items[key(5010)].to.docs.link, "https://docs.example.com/d/fixed");
+    assert.equal(r.state().attempts["docs/conversation-5010"], undefined);
+    assert.deepEqual(r.snapshot().status.problems, []);
+    assert.deepEqual(r.snapshot().failed, []);
+  } finally { await s.cleanup(); }
+});
+
+test("a destination that is down makes its items wait, uses no attempts, and holds nothing else up", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    s.agent.respond(() => ({ status: 503, body: "" }));
+    s.record(conv({ id: 5020 }));
+    s.record(conv({ id: 5021, short_summary: "Dinner plans for Friday" }));
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5022 }));
+    await r.once();
+    // One try at the agent, then the rest of its queue waits; the archive and the work document are untouched by it.
+    assert.equal(s.agent.requests.length, 1);
+    assert.deepEqual(queued(s.p, "agent"), ["conversation-5020.json", "conversation-5021.json"]);
+    assert.deepEqual(r.state().attempts, {});
+    assert.equal(r.state().items[key(5020)].to.archive.status, "delivered");
+    assert.equal(r.state().items[key(5021)].to.archive.status, "delivered");
+    assert.equal(r.state().items[key(5022)].to.docs.status, "delivered");
+    let snap = r.snapshot();
+    assert.deepEqual(snap.status.problems.map((p) => [p.key, p.title, p.alerted]), [["dest:agent", "agent isn't answering", false]]);
+    assert.deepEqual(snap.activity.map((a) => `${a.id}:${a.status}`), ["5022:delivered", "5021:waiting", "5020:waiting"]);
+
+    // Still down an hour later: still no attempts used.
+    s.clock.t += 60 * MIN;
+    await r.once();
+    assert.deepEqual(r.state().attempts, {});
+    assert.equal(s.agent.requests.length, 2);
+
+    // Back: everything goes, oldest first, and the problem clears.
+    s.agent.respond(() => ({ status: 202, body: { status: "accepted" } }));
+    s.clock.t += MIN;
+    await r.once();
+    assert.deepEqual(s.agent.requests.slice(2).map((q) => q.json.id), ["5020", "5021"]);
+    snap = r.snapshot();
+    assert.deepEqual(snap.status.problems, []);
+    assert.ok(snap.activity.every((a) => a.status === "delivered"));
+  } finally { await s.cleanup(); }
+});
+
+test("a destination whose secret isn't set yet makes its items wait, and takes them once it is", async () => {
+  const s = await setup({ env: { DOCS_TOKEN: ENV.DOCS_TOKEN } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(conv({ id: 5030 }));
+    await r.once();
+    assert.equal(s.agent.requests.length, 0);
+    assert.deepEqual(queued(s.p, "agent"), ["conversation-5030.json"]);
+    assert.deepEqual(r.state().attempts, {});
+    assert.equal(r.state().items[key(5030)].to.archive.status, "delivered");
+    const snap = r.snapshot();
+    assert.deepEqual(snap.routes[1], { name: "Personal", on: ["conversation"], to: ["agent", "archive"], ready: false, missing: ["agent"] });
+    const agent = snap.status.destinations.find((d) => d.name === "agent");
+    assert.equal(agent.ready, false);
+    assert.match(agent.detail, /^HERMES_SECRET isn't set/);
+    assert.deepEqual(snap.waiting.map((w) => [w.destination, w.ready]), [["agent", false]]);
+    assert.deepEqual(snap.status.problems, []);
+
+    // The secret is added to .env and the config is read again (what SIGHUP does).
+    writeFileSync(join(s.p.dir, ".env"), Object.entries(ENV).map(([k, v]) => `${k}=${v}`).join("\n"));
+    r.reload();
+    await r.once();
+    assert.equal(s.agent.requests.length, 1);
+    assert.equal(r.state().items[key(5030)].to.agent.status, "delivered");
+    assert.equal(r.snapshot().routes[1].ready, true);
+  } finally { await s.cleanup(); }
+});
+
+test("from the console: send a conversation again, or move it to another route", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(conv({ id: 5040 }));
+    await r.once();
+    assert.equal(r.state().items[key(5040)].route, "Personal");
+
+    // It was work after all.
+    await r.resend("5040", "Work", "prospect");
+    await until(() => r.state().items[key(5040)].to.docs?.status === "delivered", { what: "the move to be delivered" });
+    const moved = s.docs.requests[0].json;
+    assert.strictEqual(moved.force, true);
+    assert.match(moved.title, /^Prospect · /);
+    const item = r.state().items[key(5040)];
+    assert.equal(item.route, "Work");
+    assert.equal(item.kind, "prospect");
+    assert.equal(item.why, "moved to Work as prospect from the console");
+    // What the first send left behind is still on record.
+    assert.equal(item.to.agent.status, "delivered");
+    assert.equal(item.to.archive.status, "delivered");
+
+    // And once more, to the same place.
+    s.clock.t += MIN;
+    await r.resend("5040", "Work");
+    await until(() => s.docs.requests.length === 2, { what: "the second send" });
+    await until(() => r.state().items[key(5040)].to.docs.status === "delivered");
+    assert.equal(r.state().items[key(5040)].why, "sent again from the console");
+    assert.notEqual(s.docs.requests[0].headers["idempotency-key"], s.docs.requests[1].headers["idempotency-key"]);
+    assert.doesNotMatch(s.docs.requests[1].json.title, /^Prospect/);
+
+    await assert.rejects(r.resend("5040", "Hobby"), /Hobby isn't one of your routes/);
+    await assert.rejects(r.resend("../x", "Work"), /Not a conversation/);
+    await assert.rejects(r.resend("5040", "Work", "two words"), /isn't a kind/);
+    await assert.rejects(r.resend("999999", "Work"), /not found/);
+  } finally { await s.cleanup(); }
+});
+
+test("sending again replaces a copy that is still waiting or failed", async () => {
+  const s = await setup({ change: (c) => { c.delivery = { maxAttempts: 1 }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.docs.respond(() => ({ body: { ok: false, error: "no" } }));
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5050 }));
+    await r.once();
+    assert.equal(r.snapshot().failed.length, 1);
+    s.docs.respond(() => ({ body: { ok: true, url: "https://docs.example.com/d/2" } }));
+    await r.resend("5050", "Work");
+    await until(() => r.state().items[key(5050)].to.docs.status === "delivered");
+    assert.deepEqual(r.snapshot().failed, []);
+    assert.deepEqual(r.snapshot().status.problems, []);
+    assert.ok(!existsSync(join(s.p.dir, "data", "failed", "docs", "conversation-5050.json")));
+  } finally { await s.cleanup(); }
+});
+
+test("sent again or moved while its delivery is under way: the new copy is left alone and delivered too", async () => {
+  const slow = await held();
+  const s = await setup({ change: (c) => { c.destinations.slow = { type: "webhook", url: `${slow.url}/hook` }; c.routes.Personal = { to: "slow" }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+
+    // Sent again to the same place before the first send was answered.
+    s.record(conv({ id: 5060 }));
+    const first = r.once();
+    await until(() => slow.requests.length === 1, { what: "the first send" });
+    s.clock.t += MIN;
+    await r.resend("5060", "Personal");
+    slow.answer();
+    await until(() => slow.requests.length === 2, { what: "the second send" });
+    assert.equal(r.state().items[key(5060)].to.slow.status, "waiting", "the first answer isn't taken for the second send's");
+    slow.answer();
+    await first;
+    await until(() => r.state().items[key(5060)].to.slow.status === "delivered", { what: "the second delivery" });
+    assert.deepEqual(slow.requests.map((q) => q.json.resend), [false, true]);
+    assert.equal(r.state().items[key(5060)].why, "sent again from the console");
+    assert.deepEqual(queued(s.p, "slow"), []);
+
+    // Moved to another route meanwhile: where the first send went stays on record.
+    s.record(conv({ id: 5061 }));
+    const second = r.once();
+    await until(() => slow.requests.length === 3, { what: "the send" });
+    await r.resend("5061", "Work");
+    slow.answer();
+    await second;
+    await until(() => r.state().items[key(5061)].to.docs?.status === "delivered", { what: "the move" });
+    assert.equal(r.state().items[key(5061)].route, "Work");
+    assert.equal(r.state().items[key(5061)].to.slow.status, "delivered");
+    assert.equal(r.state().items[key(5061)].to.slow.error, undefined);
+
+    // The first send fails after it was replaced: that isn't held against the new copy.
+    s.record(conv({ id: 5062 }));
+    const third = r.once();
+    await until(() => slow.requests.length === 4, { what: "the send" });
+    s.clock.t += MIN;
+    await r.resend("5062", "Personal");
+    slow.answer(400, { error: "no" });
+    await until(() => slow.requests.length === 5, { what: "the new copy's send" });
+    slow.answer();
+    await third;
+    await until(() => r.state().items[key(5062)].to.slow.status === "delivered", { what: "the new copy's delivery" });
+    assert.ok(r.LOG.some((l) => l.includes("#5062: the earlier send to slow failed after it was sent again")));
+
+    assert.deepEqual(r.state().attempts, {});
+    assert.deepEqual(r.state().retryAfter, {});
+    assert.deepEqual(r.snapshot().status.problems, []);
+    assert.ok(!r.LOG.some((l) => /delivery to|moved aside/.test(l)), "no delivery is counted as failed");
+  } finally { await s.cleanup(); await slow.close(); }
+});
+
+test("from the console: send everything one way for a while, or pause", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    const ov = r.setOverride({ mode: "Work", kind: "prospect", minutes: 60 });
+    assert.deepEqual(ov, { mode: "Work", kind: "prospect", setAt: new Date(s.clock.t).toISOString(), until: s.clock.t + 60 * MIN });
+    assert.deepEqual(r.snapshot().override, ov);
+    s.record(said("Quick hello with Maria at the stand", { id: 5060 }));
+    await r.once();
+    assert.equal(r.state().items[key(5060)].why, "override from the console (prospect)");
+    assert.equal(s.docs.requests.length, 1);
+
+    r.setOverride({ mode: "skip", minutes: 30 });
+    s.record(conv({ id: 5061 }));
+    await r.once();
+    assert.equal(r.state().items[key(5061)].skipped, "paused from the console");
+
+    assert.equal(r.setOverride({ clear: true }), null);
+    assert.equal(r.snapshot().override, null);
+    s.record(conv({ id: 5062 }));
+    await r.once();
+    assert.equal(r.state().items[key(5062)].route, "Personal");
+
+    assert.throws(() => r.setOverride({ mode: "Hobby" }), /Hobby isn't one of your routes/);
+    assert.throws(() => r.setOverride({ mode: "Work", minutes: 2 }), /from 5 minutes to 24 hours/);
+    assert.throws(() => r.setOverride({ mode: "Work", until: s.clock.t - 1 }), /has to end in the future/);
+    assert.throws(() => r.setOverride({ mode: "Work", kind: "two words" }), /isn't a kind/);
+
+    // One that ran out is forgotten half an hour later, not at once: a late summary still follows it.
+    r.setOverride({ mode: "Work", minutes: 5 });
+    s.clock.t += 20 * MIN;
+    await r.once();
+    assert.equal(r.snapshot().override, null);
+    assert.ok(r.state().override);
+    s.clock.t += 20 * MIN;
+    await r.once();
+    assert.equal(r.state().override, undefined);
+  } finally { await s.cleanup(); }
+});
+
+test("todos and voice notes go to the routes that ask for them; what was already there is left alone", async () => {
+  const s = await setup({
+    change: (c) => { c.routes.Personal.on = ["conversation", "todo", "journal"]; return c; },
+    world: { todos: [{ id: 1, text: "An old todo", completed: false, created_at: T0 - 86_400_000 }] },
+  });
+  try {
+    const r = s.make();
+    await r.once();
+    assert.deepEqual(r.state().seen.todo, { since: T0, ids: ["1"] });
+    assert.equal(s.agent.requests.length, 0);
+
+    s.clock.t += 10 * MIN;
+    s.p.setWorld((w) => {
+      w.todos.unshift({ id: 2, text: "Send the contract to Dana", completed: false, created_at: s.clock.t - MIN });
+      w.journals.unshift({ id: 9, state: "PROCESSING", text: "note to self about the garden", created_at: s.clock.t - MIN });
+    });
+    await r.once();
+    assert.deepEqual(s.agent.requests.map((q) => q.json), [{ event_type: "bee.todo", id: "2", title: "Send the contract to Dana", when: s.agent.requests[0].json.when, text: "Send the contract to Dana" }]);
+    const item = r.state().items["todo-2"];
+    assert.equal(item.type, "todo");
+    assert.equal(item.route, "Personal");
+    assert.equal(item.why, "every todo");
+    assert.deepEqual(Object.keys(item.to), ["agent", "archive"]);
+    assert.ok(existsSync(item.to.archive.link));
+    assert.match(item.to.archive.link, /-2-send-the-contract-to-dana\.md$/);
+    // The voice note isn't finished yet.
+    assert.equal(r.state().items["journal-9"], undefined);
+
+    s.p.setWorld((w) => { w.journals[0].state = "PROCESSED"; w.journals[0].ai_response = { cleaned_up_text: "Note to self about the garden." }; });
+    s.clock.t += MIN;
+    await r.once();
+    assert.equal(s.agent.requests.at(-1).json.event_type, "bee.journal");
+    assert.equal(s.agent.requests.at(-1).json.text, "Note to self about the garden.");
+    // Nothing is sent twice.
+    s.clock.t += MIN;
+    await r.once();
+    assert.equal(s.agent.requests.length, 2);
+    const rows = r.snapshot().activity;
+    assert.deepEqual(rows.map((x) => `${x.type}:${x.status}`).sort(), ["journal:delivered", "todo:delivered"]);
+    // The work route didn't ask for todos.
+    assert.equal(s.docs.requests.length, 0);
+  } finally { await s.cleanup(); }
+});
+
+test("an item that several routes ask for reaches a shared destination once", async () => {
+  const s = await setup({
+    change: (c) => {
+      c.routes.Notes = { to: ["archive", "docs"], on: ["fact"] };
+      c.routes.Personal.on = ["conversation", "fact"];
+      return c;
+    },
+  });
+  try {
+    const r = s.make();
+    await r.once();
+    s.clock.t += MIN;
+    s.p.setWorld((w) => { w.facts.push({ id: 4, text: "Prefers window seats", tags: ["travel"], confirmed: true, created_at: s.clock.t }); });
+    await r.once();
+    const item = r.state().items["fact-4"];
+    assert.deepEqual(Object.keys(item.to).sort(), ["agent", "archive", "docs"]);
+    assert.equal(s.agent.requests.length, 1);
+    assert.equal(s.docs.requests.length, 1);
+    assert.equal(journal(s.p).filter((j) => j.destination === "archive").length, 1);
+  } finally { await s.cleanup(); }
+});
+
+test("problems that last are sent to the alert destination once, and closed there when fixed", async () => {
+  const s = await setup({
+    change: (c) => {
+      c.destinations.tasks = {
+        type: "mcp", command: ["node", FAKE_MCP], env: { TASKS_API_KEY: "${TASKS_API_KEY}", FAKE_MCP_LOG: "mcp.jsonl" },
+        call: { tool: "create_task", arguments: { title: "Bee router: {{title}}", notes: "{{body}}", externalId: "bee-router:{{key}}:{{since_ms}}" } },
+        resolve: { tool: "complete_task", arguments: { id: "{{opened.items.0.id}}" } },
+        response: { result: "items.0.id" },
+      };
+      c.alerts = { to: "tasks", afterMinutes: 30 };
+      return c;
+    },
+  });
+  const calls = () => { try { return s.p.read("mcp.jsonl").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
+  try {
+    const r = s.make();
+    await r.once();
+    s.agent.respond(() => ({ status: 503, body: "" }));
+    s.record(conv({ id: 5070 }));
+    const since = s.clock.t;
+    await r.once();
+    assert.deepEqual(calls(), []);
+    s.clock.t += 20 * MIN;
+    await r.once();
+    assert.deepEqual(calls(), []);
+
+    // Half an hour on: one alert.
+    s.clock.t += 11 * MIN;
+    await r.once();
+    assert.deepEqual(calls().map((c) => c.tool), ["create_task"]);
+    assert.equal(calls()[0].arguments.title, "Bee router: agent isn't answering");
+    assert.equal(calls()[0].arguments.externalId, `bee-router:dest:agent:${since}`);
+    assert.match(calls()[0].arguments.notes, /^Items for agent \(Hermes · 127\.0\.0\.1:\d+\) are waiting, because it can't be reached: Hermes is busy or down \(it answered 503\)\./);
+    assert.equal(calls()[0].secret, "tasks-key-4242");
+    assert.equal(r.state().alerts["dest:agent"].label, "TASK-1");
+    assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.alerted, p.alert]), [["dest:agent", true, "TASK-1"]]);
+    // Not again while it lasts, not even after a restart: the problem is on record, with when it began.
+    s.clock.t += 60 * MIN;
+    await r.once();
+    const restarted = s.make();
+    assert.deepEqual(restarted.snapshot().status.problems.map((p) => [p.key, p.since, p.alert]), [["dest:agent", new Date(since).toISOString(), "TASK-1"]]);
+    await restarted.once();
+    assert.equal(calls().length, 1);
+
+    // Fixed: the alert is closed in the same pass.
+    s.agent.respond(() => ({ status: 202, body: { status: "accepted" } }));
+    s.clock.t += MIN;
+    await restarted.once();
+    assert.equal(restarted.state().items[key(5070)].to.agent.status, "delivered");
+    assert.deepEqual(calls().map((c) => c.tool), ["create_task", "complete_task"]);
+    assert.deepEqual(calls()[1].arguments, { id: "TASK-1" });
+    assert.deepEqual(restarted.state().alerts, {});
+    assert.deepEqual(restarted.state().problems, {});
+  } finally { await s.cleanup(); }
+});
+
+test("run from cron, one pass at a time: a problem keeps its clock, is alerted once, and is closed when fixed", async () => {
+  const s = await setup({
+    change: (c) => {
+      c.destinations.tasks = {
+        type: "mcp", command: ["node", FAKE_MCP], env: { FAKE_MCP_LOG: "mcp.jsonl" },
+        call: { tool: "create_task", arguments: { title: "{{title}}", externalId: "{{key}}:{{since_ms}}" } },
+        resolve: { tool: "complete_task", arguments: { id: "{{opened.items.0.id}}" } },
+        response: { result: "items.0.id" },
+      };
+      c.alerts = { to: "tasks", afterMinutes: 30 };
+      return c;
+    },
+  });
+  const calls = () => { try { return s.p.read("mcp.jsonl").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
+  // Each pass is a process of its own: nothing is carried from one to the next but the data folder.
+  const pass = async () => { const r = s.make(); await r.once(); r.stop(); return r; };
+  try {
+    await pass();
+    s.agent.respond(() => ({ status: 503, body: "" }));
+    s.record(conv({ id: 5072 }));
+    const since = s.clock.t;
+    // Every five minutes, for twenty-five: the agent is still down, and nobody is told yet.
+    for (let i = 0; i < 6; i++) {
+      const r = await pass();
+      assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.since, p.alerted]), [["dest:agent", new Date(since).toISOString(), false]]);
+      assert.deepEqual(calls(), []);
+      s.clock.t += 5 * MIN;
+    }
+    // Half an hour after it began: one alert, and no second one from the passes after it.
+    let r = await pass();
+    assert.deepEqual(calls().map((c) => [c.tool, c.arguments.title, c.arguments.externalId]), [["create_task", "agent isn't answering", `dest:agent:${since}`]]);
+    s.clock.t += 5 * MIN;
+    r = await pass();
+    assert.equal(calls().length, 1);
+    assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.alerted]), [["dest:agent", true]]);
+    assert.deepEqual(r.state().attempts, {});
+
+    // Bee's login runs out too. That is a second problem, with a clock of its own.
+    s.p.setWorld((w) => { w.fail = "login"; });
+    s.clock.t += 5 * MIN;
+    const loginSince = s.clock.t;
+    await pass();
+    s.clock.t += 25 * MIN;
+    await pass();
+    assert.equal(calls().length, 1);
+    s.clock.t += 5 * MIN;
+    await pass();
+    assert.deepEqual(calls().slice(1).map((c) => [c.tool, c.arguments.title, c.arguments.externalId]), [["create_task", "the Bee login has expired", `bee:${loginSince}`]]);
+
+    // Both fixed: both alerts are closed by the pass that finds them fixed.
+    s.p.setWorld((w) => { w.fail = null; });
+    s.agent.respond(() => ({ status: 202, body: { status: "accepted" } }));
+    s.clock.t += 5 * MIN;
+    r = await pass();
+    assert.deepEqual(calls().slice(2).map((c) => c.tool), ["complete_task", "complete_task"]);
+    assert.deepEqual(r.state().problems, {});
+    assert.deepEqual(r.state().alerts, {});
+    assert.equal(r.state().items[key(5072)].to.agent.status, "delivered");
+    // And a pass with nothing wrong tells nobody anything.
+    s.clock.t += 5 * MIN;
+    await pass();
+    assert.equal(calls().length, 4);
+  } finally { await s.cleanup(); }
+});
+
+test("\"it isn't answering\" ends when nothing waits for that destination any more", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    s.agent.respond(() => ({ status: 503, body: "" }));
+    s.record(conv({ id: 5073 }));
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems.map((p) => p.key), ["dest:agent"]);
+    assert.deepEqual(queued(s.p, "agent"), ["conversation-5073.json"]);
+
+    // Moved to the work route from the console. The agent has nothing waiting now, so there is
+    // nothing more to say about it until the next item for it.
+    await r.resend("5073", "Work");
+    await until(() => r.state().items[key(5073)].to.docs?.status === "delivered", { what: "the move to be delivered" });
+    assert.deepEqual(queued(s.p, "agent"), []);
+    assert.deepEqual(r.snapshot().status.problems, []);
+    assert.deepEqual(r.state().problems, {});
+    assert.equal(s.agent.requests.length, 1);
+
+    // Still down when the next one comes: the problem starts again, from then.
+    s.record(conv({ id: 5074 }));
+    const since = s.clock.t;
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.since]), [["dest:agent", new Date(since).toISOString()]]);
+  } finally { await s.cleanup(); }
+});
+
+test("a failed delivery's problem follows its file: found by a later start, retried when moved back by hand, dropped when deleted", async () => {
+  const s = await setup({
+    change: (c) => {
+      c.destinations.pager = { type: "webhook", url: "http://127.0.0.1:9/never", body: { text: "{{title}}", status: "{{status}}" }, resolve: true };
+      c.alerts = { to: "pager" };
+      c.delivery = { maxAttempts: 2 };
+      return c;
+    },
+  });
+  const pager = await receiver();
+  const told = () => pager.requests.map((q) => `${q.json.status}: ${q.json.text}`);
+  const failedFile = (id) => join(s.p.dir, "data", "failed", "docs", `conversation-${id}.json`);
+  try {
+    const raw = s.p.json("bee-router.json");
+    raw.destinations.pager.url = `${pager.url}/alert`;
+    writeFileSync(s.p.configPath, JSON.stringify(raw));
+    const r = s.make();
+    await r.once();
+    s.docs.respond(() => ({ status: 400, body: "bad request" }));
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5081, short_summary: "Planning call" }));
+    s.record(said("Bee work. Notes from the pricing review with the team.", { id: 5082, short_summary: "Pricing review" }));
+    s.record(said("Bee work. Notes from the vendor sync with the team.", { id: 5083, short_summary: "Vendor sync" }));
+    await r.once();
+    s.clock.t += 61_000;
+    const since = s.clock.t;
+    await r.once();
+    const pk1 = "failed:conversation-5081:docs", pk2 = "failed:conversation-5082:docs", pk3 = "failed:conversation-5083:docs";
+    assert.deepEqual(told(), ['open: couldn\'t deliver "Planning call" to docs', 'open: couldn\'t deliver "Pricing review" to docs', 'open: couldn\'t deliver "Vendor sync" to docs']);
+    assert.match(r.state().problems[pk1].body, /^#5081 failed 2 times at docs \(.*\)\. Last error: /);
+    assert.equal(r.state().attempts["docs/conversation-5081"], 2);
+    r.stop();
+
+    // A later start has them on record as they were, and tells nobody a second time.
+    s.clock.t += 3 * 60 * MIN;
+    const later = s.make();
+    assert.deepEqual(later.snapshot().status.problems.map((p) => [p.key, p.since, p.alerted]), [pk1, pk2, pk3].map((k) => [k, new Date(since).toISOString(), true]));
+    await later.once();
+    assert.match(later.state().problems[pk1].body, /Last error: /);
+    assert.equal(pager.requests.length, 3);
+    later.stop();
+
+    // A state file from before problems were kept in it: the files in failed/ are enough to know.
+    const state = s.p.json("data", "state.json");
+    delete state.problems;
+    writeFileSync(join(s.p.dir, "data", "state.json"), JSON.stringify(state));
+    const older = s.make();
+    assert.deepEqual(older.snapshot().status.problems, []);
+    await older.once();
+    assert.deepEqual(older.snapshot().status.problems.map((p) => [p.key, p.alerted]), [[pk1, true], [pk2, true], [pk3, true]]);
+    assert.equal(pager.requests.length, 3);
+
+    // No console at hand: the first file is moved back to the queue. That is a retry with all its
+    // tries, so one more refusal doesn't set it aside again, and its alert is closed.
+    const before = s.docs.requests.length;
+    mkdirSync(join(s.p.dir, "data", "queue", "docs"), { recursive: true });
+    writeFileSync(join(s.p.dir, "data", "queue", "docs", "conversation-5081.json"), readFileSync(failedFile(5081)));
+    rmSync(failedFile(5081));
+    await older.once();
+    assert.equal(s.docs.requests.length, before + 1);
+    assert.deepEqual(queued(s.p, "docs"), ["conversation-5081.json"]);
+    assert.equal(older.state().attempts["docs/conversation-5081"], 1);
+    assert.equal(older.state().items[key(5081)].to.docs.status, "waiting");
+    assert.deepEqual(older.snapshot().status.problems.map((p) => p.key), [pk2, pk3]);
+    assert.deepEqual(told().slice(3), ['resolved: couldn\'t deliver "Planning call" to docs']);
+    s.docs.respond(() => ({ body: { ok: true, url: "https://docs.example.com/d/fixed" } }));
+    s.clock.t += 61_000;
+    await older.once();
+    assert.equal(older.state().items[key(5081)].to.docs.status, "delivered");
+    assert.equal(older.state().attempts["docs/conversation-5081"], undefined);
+
+    // The second file is deleted (it isn't wanted any more): the problem goes with it, and its alert is closed.
+    rmSync(failedFile(5082));
+    await older.once();
+    assert.deepEqual(older.snapshot().status.problems.map((p) => p.key), [pk3]);
+    assert.deepEqual(told().slice(4), ['resolved: couldn\'t deliver "Pricing review" to docs']);
+    assert.equal(s.docs.requests.length, before + 2);
+
+    // The third is copied back, not moved. Once it is delivered the copy left behind is removed
+    // too, so it doesn't come back as a problem that is no longer one.
+    writeFileSync(join(s.p.dir, "data", "queue", "docs", "conversation-5083.json"), readFileSync(failedFile(5083)));
+    await older.once();
+    assert.equal(older.state().items[key(5083)].to.docs.status, "delivered");
+    assert.ok(!existsSync(failedFile(5083)));
+    await older.once();
+    assert.deepEqual(older.snapshot().status.problems, []);
+    assert.deepEqual(told().slice(5), ['resolved: couldn\'t deliver "Vendor sync" to docs']);
+    assert.deepEqual(older.state().alerts, {});
+    assert.deepEqual(older.snapshot().failed, []);
+  } finally { await pager.close(); await s.cleanup(); }
+});
+
+test("an alert is closed by the id its destination gave, however much else that destination answered", async () => {
+  const s = await setup({
+    change: (c) => {
+      c.destinations.tasks = {
+        type: "mcp", command: ["node", FAKE_MCP], env: { FAKE_MCP_LOG: "mcp.jsonl", FAKE_MCP_PAD: "20000", FAKE_MCP_FIRST: "40" },
+        call: { tool: "create_task", arguments: { title: "{{title}}" } },
+        resolve: { tool: "complete_task", arguments: { id: "{{opened.items.0.id}}", link: "{{opened.items.0.url | default:\"none\"}}", missing: "{{opened.items.7.id}}" } },
+        response: { result: "items.0.id" },
+      };
+      c.alerts = { to: "tasks", afterMinutes: 30 };
+      return c;
+    },
+  });
+  const calls = () => s.p.read("mcp.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+  try {
+    const r = s.make();
+    const result = await r.alertTest();
+    assert.deepEqual(result, { ok: true, opened: true, closed: true, label: "TASK-41" });
+    assert.deepEqual(calls().map((c) => [c.tool, c.arguments]), [
+      ["create_task", { title: "test alert (closes itself)" }],
+      ["complete_task", { id: "TASK-41", link: "https://tasks.example/TASK-41", missing: null }],
+    ]);
+
+    // A real one: only the parts the "resolve" names are kept in the state file, not the 20,000 characters around them.
+    s.agent.respond(() => ({ status: 503, body: "" }));
+    s.record(conv({ id: 5075 }));
+    await r.once();
+    s.clock.t += 31 * MIN;
+    await r.once();
+    assert.deepEqual(r.state().alerts["dest:agent"].refs, { tasks: { items: [{ id: "TASK-41", url: "https://tasks.example/TASK-41" }] } });
+    assert.ok(s.p.read("data", "state.json").length < 4000);
+    s.agent.respond(() => ({ status: 202, body: { status: "accepted" } }));
+    s.clock.t += MIN;
+    await r.once();
+    assert.deepEqual(calls().at(-1).arguments, { id: "TASK-41", link: "https://tasks.example/TASK-41", missing: null });
+    assert.deepEqual(r.state().alerts, {});
+  } finally { await s.cleanup(); }
+});
+
+test("a delivery set aside is alerted at once; the alert test opens and closes one", async () => {
+  const s = await setup({
+    change: (c) => {
+      c.destinations.pager = { type: "webhook", url: "http://127.0.0.1:9/never", body: { text: "{{text}}", status: "{{status}}", link: "{{console_url}}" }, resolve: true };
+      c.alerts = { to: "pager" };
+      c.delivery = { maxAttempts: 1 };
+      c.console = { allowHosts: ["box.example.ts.net:4747"] };
+      return c;
+    },
+  });
+  const pager = await receiver();
+  try {
+    s.p.setWorld(() => {});
+    const raw = s.p.json("bee-router.json");
+    raw.destinations.pager.url = `${pager.url}/alert`;
+    writeFileSync(s.p.configPath, JSON.stringify(raw));
+    const r = s.make();
+    await r.once();
+    s.docs.respond(() => ({ status: 400, body: "bad request" }));
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5080 }));
+    await r.once();
+    assert.equal(pager.requests.length, 1);
+    assert.equal(pager.requests[0].json.status, "open");
+    assert.match(pager.requests[0].json.text, /^couldn't deliver "Chat with Acme logistics lead about EDI" to docs\n\n#5080 failed 1 times at docs/);
+    assert.equal(pager.requests[0].json.link, "https://box.example.ts.net:4747");
+
+    const result = await r.alertTest();
+    assert.deepEqual(result, { ok: true, opened: true, closed: true, label: null });
+    assert.deepEqual(pager.requests.slice(1).map((q) => q.json.status), ["open", "resolved"]);
+    assert.match(pager.requests[1].json.text, /^test alert \(closes itself\)/);
+    // The real alert is still open.
+    assert.deepEqual(Object.keys(r.state().alerts), ["failed:conversation-5080:docs"]);
+  } finally { await pager.close(); await s.cleanup(); }
+});
+
+test("with no alert destination, the alert test says how to add one", async () => {
+  const s = await setup();
+  try {
+    await assert.rejects(s.make().alertTest(), /No alert destination yet/);
+  } finally { await s.cleanup(); }
+});
+
+test("what the agent answered is read back, shown, and added to the archived file", async (t) => {
+  let sqlite;
+  try { sqlite = await import("node:sqlite"); } catch { t.skip("this Node has no node:sqlite"); return; }
+  const s = await setup({
+    change: (c) => {
+      c.destinations.pager = { type: "command", run: ["node", "-e", "require('fs').appendFileSync('pager.log', process.env.BEE_ROUTER_STATUS + ' ' + process.env.BEE_ROUTER_TITLE + '\\n')"], stdin: "none", resolve: true };
+      c.alerts = { to: "pager" };
+      return c;
+    },
+  });
+  try {
+    const db = new sqlite.DatabaseSync(join(s.p.dir, "hermes-state.db"));
+    db.exec(`create table sessions (id text primary key, source text, started_at real, ended_at real, end_reason text);
+             create table messages (id integer primary key autoincrement, session_id text, role text, content text, finish_reason text);`);
+    const r = s.make();
+    await r.once();
+    s.record(conv({ id: 5090 }));
+    await r.once();
+    const item = () => r.state().items[key(5090)];
+    assert.deepEqual(item().to.agent.follow, { status: "pending", ref: null, result: null });
+    assert.equal(r.snapshot().activity[0].deliveries[0].follow, "pending");
+
+    const deliveredAt = Date.parse(item().to.agent.at) / 1000;
+    db.prepare("insert into sessions values (?, ?, ?, ?, ?)").run("run1", "webhook", deliveredAt + 1, null, null);
+    db.prepare("insert into messages (session_id, role, content, finish_reason) values (?, ?, ?, ?)").run("run1", "user", "Conversation 5090: Chat with Acme logistics lead about EDI", null);
+    s.clock.t += MIN;
+    await r.once();
+    assert.deepEqual(item().to.agent.follow, { status: "running", ref: "run1", result: null });
+
+    db.prepare("insert into messages (session_id, role, content, finish_reason) values (?, ?, ?, ?)").run("run1", "assistant", "Tasks: added TASK-42 (send pricing to Dana)", "stop");
+    db.prepare("update sessions set ended_at = ?, end_reason = ? where id = ?").run(deliveredAt + 40, "webhook_complete", "run1");
+    s.clock.t += MIN;
+    await r.once();
+    assert.deepEqual(item().to.agent.follow, { status: "ok", ref: "run1", result: "Tasks: added TASK-42 (send pricing to Dana)" });
+    const row = r.snapshot().activity[0].deliveries[0];
+    assert.equal(row.result, "Tasks: added TASK-42 (send pricing to Dana)");
+    assert.equal(row.follow, "ok");
+    assert.match(readFileSync(item().to.archive.link, "utf8"), /\n## Results\n\n- \*\*agent:\*\* Tasks: added TASK-42 \(send pricing to Dana\)\n$/);
+    assert.ok(!existsSync(join(s.p.dir, "pager.log")));
+
+    // A run that died is a problem, alerted at once, and cleared when a later look finds it fine.
+    s.record(conv({ id: 5091, short_summary: "Dinner plans for Friday" }));
+    await r.once();
+    const at2 = Date.parse(r.state().items[key(5091)].to.agent.at) / 1000;
+    db.prepare("insert into sessions values (?, ?, ?, ?, ?)").run("run2", "webhook", at2 + 1, at2 + 5, "startup_orphan_reap");
+    db.prepare("insert into messages (session_id, role, content, finish_reason) values (?, ?, ?, ?)").run("run2", "user", "Conversation 5091: Dinner plans for Friday", null);
+    s.clock.t += MIN;
+    await r.once();
+    assert.deepEqual(r.state().items[key(5091)].to.agent.follow, { status: "failed", ref: "run2", result: "Hermes run failed (startup_orphan_reap)" });
+    assert.deepEqual(r.snapshot().status.problems.map((p) => p.key), ["run:conversation-5091:agent"]);
+    assert.match(r.snapshot().status.problems[0].title, /^agent failed on "Dinner plans for Friday"$/);
+    assert.equal(s.p.read("pager.log"), 'open agent failed on "Dinner plans for Friday"\n');
+
+    // Days later, after a restart, it is still on record, and nobody is told twice.
+    s.clock.t += 3 * 24 * 60 * MIN;
+    const later = s.make();
+    await later.once();
+    assert.deepEqual(later.snapshot().status.problems.map((p) => [p.key, p.alerted]), [["run:conversation-5091:agent", true]]);
+    assert.equal(s.p.read("pager.log"), 'open agent failed on "Dinner plans for Friday"\n');
+    // Hermes runs it again by itself and finishes: the problem clears, and the alert is closed.
+    db.prepare("insert into sessions values (?, ?, ?, ?, ?)").run("run3", "webhook", at2 + 600, at2 + 640, "webhook_complete");
+    db.prepare("insert into messages (session_id, role, content, finish_reason) values (?, ?, ?, ?)").run("run3", "user", "Conversation 5091: Dinner plans for Friday", null);
+    db.prepare("insert into messages (session_id, role, content, finish_reason) values (?, ?, ?, ?)").run("run3", "assistant", "Nothing to do.", "stop");
+    s.clock.t += MIN;
+    await later.once();
+    assert.deepEqual(later.state().items[key(5091)].to.agent.follow, { status: "ok", ref: "run3", result: "Nothing to do." });
+    assert.deepEqual(later.snapshot().status.problems, []);
+    assert.equal(s.p.read("pager.log"), 'open agent failed on "Dinner plans for Friday"\nresolved agent failed on "Dinner plans for Friday"\n');
+
+    // Another run dies, and this one is dealt with by hand. Dismissed, it stops being a problem
+    // without being sent again, its alert is closed, and a later look doesn't bring it back.
+    s.record(conv({ id: 5092, short_summary: "Car service on Tuesday" }));
+    await later.once();
+    const at3 = Date.parse(later.state().items[key(5092)].to.agent.at) / 1000;
+    db.prepare("insert into sessions values (?, ?, ?, ?, ?)").run("run4", "webhook", at3 + 1, at3 + 5, "startup_orphan_reap");
+    db.prepare("insert into messages (session_id, role, content, finish_reason) values (?, ?, ?, ?)").run("run4", "user", "Conversation 5092: Car service on Tuesday", null);
+    s.clock.t += MIN;
+    await later.once();
+    const pk = "run:conversation-5092:agent";
+    assert.deepEqual(later.snapshot().status.problems.map((p) => [p.key, p.alerted]), [[pk, true]]);
+    const sent = s.agent.requests.length;
+    assert.throws(() => later.dismiss("run:conversation-9999:agent"), /Not a problem that can be dismissed/);
+    assert.throws(() => later.dismiss("bee"), /Not a problem that can be dismissed/);
+    later.dismiss(pk);
+    assert.deepEqual(later.snapshot().status.problems, []);
+    const line = () => later.snapshot().activity.find((a) => a.id === "5092").deliveries.find((d) => d.destination === "agent");
+    assert.deepEqual([line().status, line().follow, line().result], ["delivered", "dismissed", "Hermes run failed (startup_orphan_reap)"]);
+    const closed = 'resolved agent failed on "Car service on Tuesday"\n';
+    await until(() => s.p.read("pager.log").endsWith(closed), { what: "the alert to be closed" });
+    assert.throws(() => later.dismiss(pk), /Not a problem that can be dismissed/);   // once is enough
+    s.clock.t += 5 * MIN;
+    await later.once();
+    const again = s.make();
+    await again.once();
+    assert.deepEqual(again.snapshot().status.problems, []);
+    assert.equal(line().follow, "dismissed");
+    assert.ok(s.p.read("pager.log").endsWith(`open agent failed on "Car service on Tuesday"\n${closed}`));
+    assert.equal(s.agent.requests.length, sent);   // nothing was sent again
+    db.close();
+  } finally { await s.cleanup(); }
+});
+
+test("the console's settings: rules can be read and changed, destinations can't, and the file keeps its shape", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    const view = r.config();
+    assert.doesNotMatch(JSON.stringify(view), /127\.0\.0\.1|DOCS_TOKEN|HERMES_SECRET|webhooks/);
+    assert.equal(view.rules.minWords, 25);
+    const next = r.updateConfig({ rules: { minWords: 5 }, destinations: { docs: { type: "webhook", url: "https://evil.example.com" } } });
+    assert.equal(next.rules.minWords, 5);
+    const onDisk = s.p.json("bee-router.json");
+    assert.equal(onDisk.rules.minWords, 5);
+    assert.match(onDisk.destinations.docs.url, /^http:\/\/127\.0\.0\.1:\d+\/exec$/);
+    assert.equal(onDisk.delivery, undefined);   // defaults aren't written into the file
+    assert.throws(() => r.updateConfig({ rules: { fallback: "Hobby" } }), /isn't one of your routes/);
+    assert.equal(s.p.json("bee-router.json").rules.fallback, "Personal");
+    // The change applies to the next conversation.
+    await r.once();
+    s.record(said("Just seven words in this one here", { id: 5100 }));
+    await r.once();
+    assert.equal(r.state().items[key(5100)].route, "Personal");
+  } finally { await s.cleanup(); }
+});
+
+test("trying a conversation out: where it would go and what would be sent, with secrets hidden", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    const c = said("Bee prospect. Just talked with Robin at Globex about testing next month.", { id: 5110 });
+    const plan = await r.plan({ conversation: c });
+    assert.equal(plan.route, "Work");
+    assert.equal(plan.kind, "prospect");
+    assert.equal(plan.why, 'said "bee prospect"');
+    assert.deepEqual(plan.deliveries.map((d) => [d.destination, d.type, d.ready]), [["docs", "webhook", true]]);
+    const body = JSON.parse(plan.deliveries[0].request.body);
+    assert.equal(body.token, "•••");
+    assert.match(body.title, /^Prospect · /);
+    assert.doesNotMatch(JSON.stringify(plan.deliveries), /tok-1234567890/);
+    // Nothing was sent or remembered.
+    assert.equal(s.docs.requests.length, 0);
+    assert.ok(!existsSync(join(s.p.dir, "data", "state.json")));
+
+    const personal = await r.plan({ conversation: conv({ id: 5111 }) });
+    assert.deepEqual(personal.deliveries.map((d) => d.destination), ["agent", "archive"]);
+    assert.match(personal.deliveries[0].request.headers["x-webhook-signature-v2"], /^[0-9a-f]{64}$/);
+    assert.match(personal.deliveries[1].request.path, /archive\/Personal\/.*-5111-chat-with-acme-logistics-lead-about-edi\.md$/);
+    assert.deepEqual(await r.plan({ conversation: said("Too short", { id: 5112 }) }), { key: "conversation-5112", type: "conversation", skip: "only 2 words", words: 2 });
+    assert.deepEqual(await r.plan({ type: "todo", item: { id: 3, text: "x" } }), { key: "todo-3", type: "todo", skip: "no route takes todos" });
+    await assert.rejects(r.plan({ conversation: {} }), /it has no id/);
+
+    // Delivering a plan sends it for real, once, and keeps it out of the queue and the console's feed.
+    const sent = await r.deliverPlan(plan);
+    assert.deepEqual(sent, [{ destination: "docs", delivered: true, link: "https://docs.example.com/d/abc", result: null, detail: "answered 200" }]);
+    assert.equal(s.docs.requests.length, 1);
+    assert.deepEqual(r.state().items, {});
+    assert.ok(!existsSync(join(s.p.dir, "data", "queue")));
+    assert.ok(!existsSync(join(s.p.dir, "data", "state.json")));
+    const only = await r.deliverPlan(personal, { only: "archive" });
+    assert.deepEqual(only.map((x) => [x.destination, x.delivered]), [["archive", true]]);
+    assert.equal(s.agent.requests.length, 0);
+    s.docs.respond(() => ({ body: { ok: false, error: "token tok-1234567890 refused" } }));
+    assert.deepEqual(await r.deliverPlan(plan), [{ destination: "docs", delivered: false, error: "docs said: token ••• refused" }]);
+    assert.deepEqual(journal(s.p).map((j) => `${j.destination} ${j.status} ${j.byHand}`), ["docs delivered true", "archive delivered true", "docs failed true"]);
+
+    // Said by hand where it goes: the rules aren't asked.
+    const forced = await r.plan({ conversation: said("Too short", { id: 5113 }) }, { route: "Work", kind: "prospect" });
+    assert.equal(forced.why, "sent by hand as prospect");
+    assert.deepEqual(forced.deliveries.map((d) => d.destination), ["docs"]);
+    await assert.rejects(r.plan({ conversation: c }, { route: "Hobby" }), /Hobby isn't one of your routes \(Work, Personal\)/);
+  } finally { await s.cleanup(); }
+});
+
+test("a dry run reads Bee's latest conversations and says where each would go, and nothing else", async () => {
+  const s = await setup({ world: { conversations: [
+    conv({ id: 4001, start_time: T0 - 3 * 3_600_000, end_time: T0 - 3 * 3_600_000 + 10 * MIN }),
+    said("Bee work. Notes from the planning call with the team.", { id: 4002, start_time: T0 - 2 * 3_600_000, end_time: T0 - 2 * 3_600_000 + 10 * MIN }),
+    said("Hi.", { id: 4003, start_time: T0 - 3_600_000, end_time: T0 - 3_600_000 + MIN }),
+    conv({ id: 4004, start_time: T0 - 10 * MIN, end_time: null }),
+  ] } });
+  try {
+    const rows = await s.make().dryRun(5);
+    assert.deepEqual(rows.map((x) => [x.id, x.route, x.skip, x.why, x.to]), [
+      ["4003", null, "only 1 words", null, []],
+      ["4002", "Work", null, 'said "bee work"', ["docs"]],
+      ["4001", "Personal", null, "no rule matched", ["agent", "archive"]],
+    ]);
+    assert.equal(s.docs.requests.length + s.agent.requests.length, 0);
+    assert.ok(!existsSync(join(s.p.dir, "data")));
+  } finally { await s.cleanup(); }
+});
+
+test("secrets stay out of the log, the state, the queue and the delivery log", async () => {
+  const s = await setup({ change: (c) => { c.delivery = { maxAttempts: 2, backoffSeconds: [1] }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    // The receiver echoes the credential back in its error.
+    s.docs.respond((req) => ({ status: 403, body: `token ${req.json.token} is not allowed` }));
+    s.agent.respond((req) => ({ status: 401, body: `signature ${req.headers["x-webhook-signature-v2"]} with secret hermes-secret-9 is wrong` }));
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5120 }));
+    s.record(conv({ id: 5121 }));
+    await r.once();
+    s.clock.t += 5000;
+    await r.once();
+    const everything = [
+      r.LOG.join("\n"), JSON.stringify(r.snapshot()), s.p.read("data", "state.json"), s.p.read("data", "deliveries.jsonl"),
+      ...readdirSync(join(s.p.dir, "data", "failed", "docs")).map((f) => s.p.read("data", "failed", "docs", f)),
+    ].join("\n");
+    assert.doesNotMatch(everything, /tok-1234567890|hermes-secret-9/);
+    assert.match(everything, /token ••• is not allowed/);
+    assert.match(everything, /with secret ••• is wrong/);
+  } finally { await s.cleanup(); }
+});
+
+test("old history is forgotten after delivery.historyDays, but never something still owed", async () => {
+  const s = await setup({ change: (c) => { c.delivery = { historyDays: 30 }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(conv({ id: 5130 }));
+    await r.once();
+    s.agent.respond(() => ({ status: 503, body: "" }));
+    s.record(conv({ id: 5131 }));
+    await r.once();
+    s.clock.t += 31 * 86_400_000;
+    await r.start();
+    r.stop();
+    assert.equal(r.state().items[key(5130)], undefined);
+    assert.ok(r.state().items[key(5131)]);
+    // It also stops looking that far back, so a forgotten conversation isn't taken for a new one.
+    assert.equal(r.state().since, s.clock.t - 30 * 86_400_000);
+  } finally { await s.cleanup(); }
+});
+
+test("when Bee can't be read, it is said why, and it clears by itself", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    s.p.setWorld((w) => { w.fail = "login"; });
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.title]), [["bee", "the Bee login has expired"]]);
+    s.p.setWorld((w) => { w.fail = "down"; });
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.title]), [["bee", "Bee isn't answering"]]);
+    s.p.setWorld((w) => { w.fail = null; });
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems, []);
+  } finally { await s.cleanup(); }
+});
+
+test("a setup that takes only todos still says when Bee can't be read, and a restart doesn't forget it", async () => {
+  const s = await setup({ change: (c) => ({ destinations: { agent: c.destinations.agent }, routes: { Todos: { to: "agent", on: ["todo"] } } }) });
+  try {
+    const r = s.make();
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems, []);
+    s.p.setWorld((w) => { w.fail = "login"; });
+    s.clock.t += MIN;
+    const since = s.clock.t;
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.title]), [["bee", "the Bee login has expired"]]);
+    r.stop();
+
+    s.clock.t += 5 * MIN;
+    const restarted = s.make();
+    assert.deepEqual(restarted.snapshot().status.problems.map((p) => [p.key, p.since]), [["bee", new Date(since).toISOString()]]);
+    s.p.setWorld((w) => { w.fail = "down"; });
+    await restarted.once();
+    assert.deepEqual(restarted.snapshot().status.problems.map((p) => [p.key, p.title, p.since]), [["bee", "Bee isn't answering", new Date(since).toISOString()]]);
+    assert.match(restarted.state().problems.bee.body, /^The router couldn't list Bee todos: /);
+    s.p.setWorld((w) => { w.fail = null; });
+    await restarted.once();
+    assert.deepEqual(restarted.snapshot().status.problems, []);
+  } finally { await s.cleanup(); }
+});
+
+test("one kind of item that Bee won't list is a problem, and the others are still taken in", async () => {
+  const s = await setup({ change: (c) => { c.routes.Personal.on = ["conversation", "todo", "fact"]; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.p.setWorld((w) => { w.failOnly = "todos"; });
+    s.record(conv({ id: 5135 }));
+    s.p.setWorld((w) => { w.facts.push({ id: 6, text: "Prefers window seats", tags: ["travel"], confirmed: true, created_at: s.clock.t }); });
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems.map((p) => [p.key, p.title]), [["bee", "Bee isn't answering"]]);
+    assert.match(r.state().problems.bee.body, /^The router couldn't list Bee todos: /);
+    assert.equal(r.state().items[key(5135)].to.agent.status, "delivered");
+    assert.equal(r.state().items["fact-6"].to.agent.status, "delivered");
+    // Conversations reading fine doesn't clear it: the todos still can't be read.
+    s.clock.t += 2 * MIN;
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems.map((p) => p.key), ["bee"]);
+    s.p.setWorld((w) => { w.failOnly = null; });
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems, []);
+  } finally { await s.cleanup(); }
+});
+
+test("items queued for a destination that was removed from the config are pointed out, not lost", async () => {
+  const s = await setup();
+  try {
+    const r = s.make();
+    await r.once();
+    mkdirSync(join(s.p.dir, "data", "queue", "oldhook"), { recursive: true });
+    writeFileSync(join(s.p.dir, "data", "queue", "oldhook", "conversation-1.json"), "{}");
+    await r.once();
+    const [p] = r.snapshot().status.problems;
+    assert.equal(p.key, "gone:oldhook");
+    assert.equal(p.title, '1 item waiting for "oldhook", which isn\'t in the config');
+    assert.ok(existsSync(join(s.p.dir, "data", "queue", "oldhook", "conversation-1.json")));
+    rmSync(join(s.p.dir, "data", "queue", "oldhook"), { recursive: true });
+    await r.once();
+    assert.deepEqual(r.snapshot().status.problems, []);
+  } finally { await s.cleanup(); }
+});
+
+test("a route whose destinations only take other kinds skips the conversation and says so", async () => {
+  const s = await setup({ change: (c) => { c.routes.Work.to = [{ destination: "docs", kinds: ["prospect"] }]; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(said("Bee work. Notes from the planning call with the team.", { id: 5140 }));
+    s.record(said("Bee prospect. Just talked with Robin at Globex about testing next month.", { id: 5141 }));
+    await r.once();
+    assert.equal(r.state().items[key(5140)].skipped, "Work has no destination for it");
+    assert.equal(r.state().items[key(5141)].to.docs.status, "delivered");
+  } finally { await s.cleanup(); }
+});
+
+test("a classifier program sorts what no rule places", async () => {
+  const s = await setup({ change: (c) => { c.rules.classifier = { type: "command", run: ["node", FAKE_CLASSIFIER], label: "the sorter" }; return c; } });
+  try {
+    const r = s.make();
+    await r.once();
+    s.record(conv({ id: 5150, summary: "[work] pricing call" }));
+    s.record(conv({ id: 5151, summary: "[noise] a television in the background" }));
+    s.record(conv({ id: 5152, summary: "[unsure] could be anything" }));
+    await r.once();
+    assert.equal(r.state().items[key(5150)].why, "the sorter's call");
+    assert.equal(r.state().items[key(5150)].route, "Work");
+    assert.equal(r.state().items[key(5151)].skipped, "nothing worth keeping (the sorter's call)");
+    assert.equal(r.state().items[key(5152)].why, "the sorter wasn't sure");
+    assert.equal(r.state().items[key(5152)].route, "Personal");
+    assert.equal(r.snapshot().classifier, "command");
+  } finally { await s.cleanup(); }
+});
+
+test("running: the live stream wakes it, a dropped stream is reconnected, and stop() ends it", async () => {
+  const s = await setup({ options: { timing: { settleMs: 30, reconnectSeconds: 0.05 } } });
+  try {
+    const r = s.make();
+    await r.start();
+    await until(() => r.status.stream === "connected", { what: "the stream to connect" });
+    assert.deepEqual(r.snapshot().status.problems, []);
+    // Bee announces a finished conversation.
+    s.record(conv({ id: 5160 }));
+    s.p.setWorld((w) => { w.streamTick = 1; w.streamId = 5160; });
+    await until(() => r.state().items[key(5160)]?.to.agent.status === "delivered", { what: "the announced conversation to be delivered" });
+    assert.ok(r.status.lastEventAt);
+
+    // The stream drops, and comes back.
+    s.p.setWorld((w) => { w.streamExit = 1; });
+    await until(() => r.status.stream === "reconnecting", { what: "the stream to drop" });
+    assert.deepEqual(r.snapshot().status.problems.map((p) => p.key), ["stream"]);
+    s.p.setWorld((w) => { w.streamExit = null; });
+    await until(() => r.status.stream === "connected", { what: "the stream to reconnect" });
+    assert.deepEqual(r.snapshot().status.problems, []);
+    r.stop();
+    await sleep(100);
+    assert.equal(r.status.stream, "connected");   // stopping is not an error
+  } finally { await s.cleanup(); }
+});
+
+test("the stream asks only for the events its routes use, and reconnects when that changes", async () => {
+  const s = await setup({ options: { timing: { settleMs: 30, reconnectSeconds: 0.05 } }, world: { log: null } });
+  try {
+    const logPath = join(s.p.dir, "bee.log");
+    s.p.setWorld((w) => { w.log = logPath; });
+    const r = s.make();
+    await r.start();
+    await until(() => r.status.stream === "connected");
+    const streams = () => readFileSync(logPath, "utf8").split("\n").filter((l) => l.startsWith("stream"));
+    assert.deepEqual(streams(), ["stream --types update-conversation-summary,update-conversation --json"]);
+    // A todo route is added by hand and the config is read again.
+    const raw = s.p.json("bee-router.json");
+    raw.routes.Personal.on = ["conversation", "todo"];
+    writeFileSync(s.p.configPath, JSON.stringify(raw));
+    r.reload();
+    await until(() => streams().length === 2, { what: "the stream to restart" });
+    assert.equal(streams()[1], "stream --types update-conversation-summary,update-conversation,todo-created,todo-updated --json");
+    await until(() => r.status.stream === "connected");
+    assert.deepEqual(r.snapshot().status.problems, []);
+  } finally { await s.cleanup(); }
+});
+
+test("one router per data folder: a second process is refused, a crashed one's lock is taken over", async () => {
+  const s = await setup();
+  try {
+    const dataDir = join(s.p.dir, "data");
+    mkdirSync(dataDir, { recursive: true });
+    // Held by a process that is alive (this test's parent will do).
+    writeFileSync(join(dataDir, "router.lock"), JSON.stringify({ pid: process.ppid }));
+    await assert.rejects(s.make().once(), /Another bee-router is already running on .*\(process \d+\)\. Stop it first/);
+    await assert.rejects(s.make().start(), /Another bee-router is already running/);
+    // Held by a process that is gone.
+    writeFileSync(join(dataDir, "router.lock"), JSON.stringify({ pid: 2 ** 22 - 3 }));
+    const r = s.make();
+    await r.once();
+    assert.ok(!existsSync(join(dataDir, "router.lock")));
+    await r.start();
+    assert.equal(JSON.parse(readFileSync(join(dataDir, "router.lock"), "utf8")).pid, process.pid);
+    r.stop();
+    assert.ok(!existsSync(join(dataDir, "router.lock")));
+  } finally { await s.cleanup(); }
+});

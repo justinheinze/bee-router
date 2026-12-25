@@ -1,0 +1,26 @@
+{
+  "$comment": "Every conversation is handed to a command-line agent (here Claude Code) on standard input.",
+  "destinations": {
+    "agent": {
+      "type": "command",
+      "run": [
+        "claude",
+        "-p",
+        "On standard input is a conversation my Bee recorded. Pull out what I promised to do and what others promised me. Answer with one line saying what you found."
+      ],
+      "stdin": "markdown",
+      "timeoutSeconds": 600
+    }
+  },
+  "rules": {
+    "minWords": 25,
+    "tags": [
+      {
+        "phrases": [
+          "off the record"
+        ],
+        "skip": true
+      }
+    ]
+  }
+}

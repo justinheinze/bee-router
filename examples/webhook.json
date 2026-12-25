@@ -1,0 +1,20 @@
+{
+  "$comment": "Every conversation is posted to one webhook: n8n, Zapier, Make, Pipedream, or a server of yours.",
+  "destinations": {
+    "hook": {
+      "type": "webhook",
+      "url": "${WEBHOOK_URL}"
+    }
+  },
+  "rules": {
+    "minWords": 25,
+    "tags": [
+      {
+        "phrases": [
+          "off the record"
+        ],
+        "skip": true
+      }
+    ]
+  }
+}

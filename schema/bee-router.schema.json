@@ -1,0 +1,417 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "bee-router config",
+  "description": "Where each thing your Bee records should go. `bee-router check` reads the same file and says, in words, everything that is wrong with it.",
+  "type": "object",
+  "required": ["destinations"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "$comment": { "type": "string" },
+    "about": {
+      "type": "string",
+      "description": "A sentence or two about you, for the classifier: what you do, who you work with, who is family."
+    },
+    "timeZone": {
+      "type": "string",
+      "description": "The zone for dates in titles and file names, like \"America/Chicago\". Left out: this machine's zone."
+    },
+    "dataDir": {
+      "type": "string",
+      "description": "Where the queue, the record of what was handled and the delivery log are kept. Left out: \"data\" beside the config."
+    },
+    "bee": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": { "$ref": "#/definitions/program", "description": "The Bee CLI's name or path. Default \"bee\"." },
+        "pollSeconds": { "type": "number", "minimum": 30, "default": 120, "description": "How often to ask Bee what is new, besides listening to its live stream." },
+        "finalizeGraceSeconds": { "type": "number", "minimum": 0, "maximum": 600, "default": 120, "description": "How long a conversation must have been finished before it is taken in, so its summary has settled." }
+      }
+    },
+    "destinations": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "Where things can be sent. Each has a name of yours and a type.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$" },
+      "additionalProperties": { "$ref": "#/definitions/destination" }
+    },
+    "routes": {
+      "type": "object",
+      "description": "A route is a name (\"Work\") and the destinations behind it. Left out: one route, Everything, to every destination.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$", "not": { "pattern": "^([Nn][Oo][Tt][Hh][Ii][Nn][Gg]|[Ss][Kk][Ii][Pp])$" } },
+      "additionalProperties": { "$ref": "#/definitions/route" }
+    },
+    "kinds": {
+      "type": "object",
+      "description": "What sort of conversation it is within a route: a prospect, a quick memo.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,29}$", "not": { "const": "none" } },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "label": { "type": "string", "description": "Its name as shown: \"Prospect / Lead\"." },
+          "titlePrefix": { "type": "string", "description": "Put in front of document titles: \"Prospect · \"." },
+          "heading": { "type": "string", "description": "The heading of the context section in a document." },
+          "note": { "type": "string", "description": "A line for whoever reads the document, such as an instruction to an assistant." },
+          "noteLabel": { "type": "string", "description": "What that line is called. Default \"Note\"." }
+        }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How a conversation gets its route. The first that applies decides: a skip tag, a pause from the console, minWords, a routing tag, a route forced from the console, a schedule, a forced place, the classifier, the fallback.",
+      "properties": {
+        "minWords": { "type": "number", "minimum": 0, "default": 0, "description": "Conversations with fewer words are skipped, unless a tag was said." },
+        "tagWindowWords": { "type": "number", "minimum": 5, "default": 40, "description": "Routing tags are listened for in this many words at the start and at the end." },
+        "fallback": { "type": ["string", "null"], "description": "The route for a conversation nothing placed, or null to skip those." },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["phrases"],
+            "properties": {
+              "phrases": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "What you say: \"bee work\", \"off the record\"." },
+              "skip": { "type": "boolean", "description": "true: a conversation with this phrase anywhere in it goes nowhere." },
+              "route": { "type": "string", "description": "The route a conversation gets when the phrase is said at its start or end." },
+              "kind": { "$ref": "#/definitions/kindName" }
+            },
+            "anyOf": [
+              { "required": ["skip"], "properties": { "skip": { "const": true } } },
+              { "required": ["route"] }
+            ]
+          }
+        },
+        "schedules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "route"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "route": { "type": "string" },
+              "kind": { "$ref": "#/definitions/kindName" },
+              "filterNoise": { "type": "boolean", "description": "false: don't ask the classifier whether a conversation is only background noise." },
+              "from": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "The first day, like 2027-02-07." },
+              "to": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "The last day." },
+              "days": { "type": "array", "minItems": 1, "items": { "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] } },
+              "hours": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d-([01]\\d|2[0-3]):[0-5]\\d$", "description": "Like 09:00-17:00. 22:00-02:00 runs past midnight." },
+              "timeZone": { "type": "string", "description": "The zone the dates and hours are read in." },
+              "near": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["lat", "lng", "radiusMeters"],
+                "properties": { "lat": { "type": "number" }, "lng": { "type": "number" }, "radiusMeters": { "type": "number" } },
+                "description": "Only conversations recorded this close to the venue."
+              }
+            },
+            "anyOf": [{ "required": ["from"] }, { "required": ["to"] }, { "required": ["days"] }, { "required": ["hours"] }, { "required": ["near"] }]
+          }
+        },
+        "places": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "lat", "lng", "radiusMeters", "route"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "lat": { "type": "number" },
+              "lng": { "type": "number" },
+              "radiusMeters": { "type": "number", "minimum": 20 },
+              "route": { "type": "string" },
+              "mode": { "enum": ["hint", "force"], "default": "hint", "description": "hint: tell the classifier, and decide when it can't. force: route by the place alone." },
+              "kind": { "$ref": "#/definitions/kindName" },
+              "filterNoise": { "type": "boolean" }
+            }
+          }
+        },
+        "classifier": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Places what no rule placed, and tells talk from noise.",
+          "properties": {
+            "type": { "enum": ["none", "claude-cli", "command"], "default": "none" },
+            "model": { "type": "string", "description": "For claude-cli: the model to ask. Default \"sonnet\"." },
+            "command": { "$ref": "#/definitions/program", "description": "For claude-cli: the program, if `claude` isn't on the router's PATH." },
+            "run": { "$ref": "#/definitions/program", "description": "For command: your program. It reads the question as JSON on standard input and prints the answer." },
+            "sees": { "enum": ["summary", "transcript"], "default": "summary", "description": "transcript: also show it the transcript. Otherwise it is given Bee's summary, the time and the place." },
+            "keepHint": { "type": "string", "description": "One sentence on what is never noise." },
+            "label": { "type": "string", "description": "Who made the call, in the reason shown: \"Claude\"." },
+            "timeoutSeconds": { "type": "number", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxAttempts": { "type": "integer", "minimum": 1, "default": 5, "description": "How often a refused item is tried before it is set aside." },
+        "backoffSeconds": { "type": "array", "minItems": 1, "items": { "type": "number", "minimum": 1 }, "default": [60, 120, 300, 900], "description": "The waits between those tries." },
+        "historyDays": { "type": "number", "minimum": 1, "default": 90, "description": "How long the router remembers what it has handled." }
+      }
+    },
+    "alerts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "to": {
+          "description": "The destination, or destinations, told when something stays wrong.",
+          "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }]
+        },
+        "afterMinutes": { "type": "number", "minimum": 0, "default": 30, "description": "How long a problem must last before it is sent." }
+      }
+    },
+    "console": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "host": { "type": "string", "default": "127.0.0.1", "description": "Keep it on 127.0.0.1: the console has no sign-in." },
+        "port": { "type": "integer", "minimum": 0, "maximum": 65535, "default": 4747 },
+        "allowHosts": { "type": "array", "items": { "type": "string" }, "description": "Other names the console is reached by, like \"mybox.tailnet-name.ts.net\"." },
+        "url": { "type": "string", "pattern": "^https?://\\S+$", "description": "The console's address, for alerts to link to." },
+        "quick": {
+          "type": "array",
+          "description": "Buttons for \"send everything here for a while\".",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "route"],
+            "properties": { "label": { "type": "string", "minLength": 1 }, "route": { "type": "string" }, "kind": { "$ref": "#/definitions/kindName" } }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "program": {
+      "description": "A program's name or path, or a list that starts with one: \"bee\", [\"node\", \"classify.mjs\"]. An argument may be empty.",
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      ]
+    },
+    "kindName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,29}$", "description": "A kind: one short word, like \"prospect\"." },
+    "strings": { "type": "object", "additionalProperties": { "type": "string" } },
+    "itemTypes": { "type": "string", "enum": ["conversation", "todo", "journal", "daily", "fact"] },
+    "to": {
+      "description": "A destination's name, or a list. An entry can be { \"destination\": \"crm\", \"kinds\": [\"prospect\"] } to apply to those kinds only.",
+      "anyOf": [
+        { "type": "string" },
+        {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              { "type": "string" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["destination"],
+                "properties": { "destination": { "type": "string" }, "kinds": { "type": "array", "items": { "type": "string" } } }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "route": {
+      "anyOf": [
+        { "$ref": "#/definitions/to" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["to"],
+          "properties": {
+            "to": { "$ref": "#/definitions/to" },
+            "on": {
+              "description": "What it takes. Default: conversation.",
+              "anyOf": [{ "$ref": "#/definitions/itemTypes" }, { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/itemTypes" } }]
+            },
+            "description": { "type": "string", "description": "What belongs here, in your words. The classifier reads it." }
+          }
+        }
+      ]
+    },
+    "transcript": { "type": "boolean", "description": "false: leave the transcript out." },
+    "maxTranscriptChars": { "type": "number", "minimum": 100, "description": "Cut the transcript at this many characters." },
+    "destination": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "enum": ["webhook", "command", "file", "mcp", "hermes"] } },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "webhook" } } }, "then": { "$ref": "#/definitions/webhook" } },
+        { "if": { "properties": { "type": { "const": "command" } } }, "then": { "$ref": "#/definitions/command" } },
+        { "if": { "properties": { "type": { "const": "file" } } }, "then": { "$ref": "#/definitions/file" } },
+        { "if": { "properties": { "type": { "const": "mcp" } } }, "then": { "$ref": "#/definitions/mcp" } },
+        { "if": { "properties": { "type": { "const": "hermes" } } }, "then": { "$ref": "#/definitions/hermes" } }
+      ]
+    },
+    "sign": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["secret"],
+      "properties": {
+        "secret": { "type": "string", "minLength": 1, "description": "Write ${NAME} and keep the secret in .env." },
+        "scheme": { "enum": ["hmac-sha256", "github", "standard-webhooks", "hermes"], "default": "hmac-sha256" },
+        "header": { "type": "string", "description": "For hmac-sha256: the header's name. Default X-Bee-Router-Signature." },
+        "prefix": { "type": "string", "description": "For hmac-sha256: what goes before the signature. Default \"sha256=\"." },
+        "encoding": { "enum": ["hex", "base64"], "default": "hex" }
+      }
+    },
+    "webhook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "url"],
+      "properties": {
+        "type": { "const": "webhook" },
+        "url": { "type": "string", "minLength": 1, "description": "Where to send. Write ${NAME} for an address kept in .env." },
+        "method": { "enum": ["POST", "PUT", "PATCH"], "default": "POST" },
+        "headers": { "$ref": "#/definitions/strings" },
+        "body": { "description": "Your own body, as a template. An object is sent as JSON, a string as text. Left out: the whole payload." },
+        "sign": { "$ref": "#/definitions/sign" },
+        "response": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Names fields of a JSON answer.",
+          "properties": {
+            "ok": { "type": "string", "description": "Must be true for the delivery to count." },
+            "error": { "type": "string", "description": "Shown when it isn't." },
+            "link": { "type": "string", "description": "Shown as a link on the item." },
+            "result": { "type": "string", "description": "Shown beside it." }
+          }
+        },
+        "check": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What `bee-router check` sends to see that it answers.",
+          "properties": {
+            "body": {},
+            "method": { "enum": ["POST", "PUT", "PATCH"] },
+            "detail": { "type": "string", "description": "A field of the answer to print." }
+          }
+        },
+        "resolve": {
+          "description": "For alerts: true to send again when the problem is fixed, or what to send in its place.",
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "url": { "type": "string" },
+                "method": { "enum": ["POST", "PUT", "PATCH"] },
+                "headers": { "$ref": "#/definitions/strings" },
+                "body": {},
+                "sign": { "$ref": "#/definitions/sign" }
+              }
+            }
+          ]
+        },
+        "timeoutSeconds": { "type": "number", "minimum": 1, "maximum": 900, "default": 90 },
+        "transcript": { "$ref": "#/definitions/transcript" },
+        "maxTranscriptChars": { "$ref": "#/definitions/maxTranscriptChars" }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "run"],
+      "properties": {
+        "type": { "const": "command" },
+        "run": { "$ref": "#/definitions/program", "description": "The program and its arguments. Each {{placeholder}} stays one argument." },
+        "stdin": { "type": "string", "default": "json", "description": "What it reads: json, markdown, text, none, or a template." },
+        "env": { "$ref": "#/definitions/strings" },
+        "cwd": { "type": "string", "description": "The folder to run in. Default: the config's folder." },
+        "timeoutSeconds": { "type": "number", "minimum": 1, "maximum": 3600, "default": 300 },
+        "result": { "type": "boolean", "description": "false: don't show the program's last line of output." },
+        "resolve": {
+          "description": "For alerts: true to run again when the problem is fixed, or what to run in its place.",
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "run": { "$ref": "#/definitions/program" }, "stdin": { "type": "string" } }
+            }
+          ]
+        },
+        "transcript": { "$ref": "#/definitions/transcript" },
+        "maxTranscriptChars": { "$ref": "#/definitions/maxTranscriptChars" }
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "dir"],
+      "properties": {
+        "type": { "const": "file" },
+        "dir": { "type": "string", "minLength": 1, "description": "The folder. A relative one starts at the config's folder." },
+        "format": { "enum": ["markdown", "json", "text"], "default": "markdown" },
+        "filename": { "type": "string", "default": "{{day}}-{{id}}-{{title | slug}}", "description": "The file's name, without the ending." },
+        "subfolder": { "type": "string", "description": "A folder inside dir, from the item: \"{{route}}\"." },
+        "content": { "description": "Your own template in place of a format." },
+        "extension": { "type": "string", "pattern": "^\\.[A-Za-z0-9]{1,8}$" },
+        "results": { "type": "boolean", "description": "false: don't add a Results section when another destination reports what it did." },
+        "transcript": { "$ref": "#/definitions/transcript" },
+        "maxTranscriptChars": { "$ref": "#/definitions/maxTranscriptChars" }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool"],
+      "properties": {
+        "tool": { "type": "string", "minLength": 1 },
+        "arguments": { "type": "object", "description": "The tool's arguments, as a template." }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "command", "call"],
+      "properties": {
+        "type": { "const": "mcp" },
+        "command": { "$ref": "#/definitions/program", "description": "The program that starts the MCP server. {latest} as a folder name picks the newest version folder." },
+        "env": { "$ref": "#/definitions/strings" },
+        "cwd": { "type": "string" },
+        "call": { "$ref": "#/definitions/tool" },
+        "response": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Names fields of the tool's answer.",
+          "properties": { "link": { "type": "string" }, "result": { "type": "string" } }
+        },
+        "resolve": { "$ref": "#/definitions/tool", "description": "For alerts: the tool to call when the problem is fixed. {{opened}} is what `call` answered." },
+        "timeoutSeconds": { "type": "number", "minimum": 1, "maximum": 900, "default": 60 },
+        "transcript": { "$ref": "#/definitions/transcript" },
+        "maxTranscriptChars": { "$ref": "#/definitions/maxTranscriptChars" }
+      }
+    },
+    "hermes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "url", "secret"],
+      "properties": {
+        "type": { "const": "hermes" },
+        "url": { "type": "string", "minLength": 1, "description": "The webhook route's address: http://127.0.0.1:8644/webhooks/<route>." },
+        "secret": { "type": "string", "minLength": 1, "description": "The route's secret. Write ${NAME} and keep it in .env." },
+        "remote": { "type": "boolean", "description": "true: allow a Hermes that isn't on this machine." },
+        "body": { "description": "Your own body in place of the preset." },
+        "headers": { "$ref": "#/definitions/strings" },
+        "results": { "type": "boolean", "description": "false: don't read what Hermes answered." },
+        "stateDb": { "type": "string", "default": "~/.hermes/state.db" },
+        "stallMinutes": { "type": "number", "minimum": 1, "default": 15 },
+        "missingMinutes": { "type": "number", "minimum": 1, "default": 10 },
+        "resolve": { "anyOf": [{ "type": "boolean" }, { "type": "object" }] },
+        "timeoutSeconds": { "type": "number", "minimum": 1, "maximum": 900, "default": 30 },
+        "transcript": { "$ref": "#/definitions/transcript" },
+        "maxTranscriptChars": { "$ref": "#/definitions/maxTranscriptChars", "default": 80000 }
+      }
+    }
+  }
+}

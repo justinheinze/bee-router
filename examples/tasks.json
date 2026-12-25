@@ -1,0 +1,34 @@
+{
+  "$comment": "Each todo Bee hears becomes a task, through a task app's MCP server. Conversations are left alone.",
+  "destinations": {
+    "tasks": {
+      "type": "mcp",
+      "command": [
+        "node",
+        "~/tools/tasks-mcp/server.js"
+      ],
+      "env": {
+        "TASKS_API_KEY": "${TASKS_API_KEY}"
+      },
+      "call": {
+        "tool": "create_task",
+        "arguments": {
+          "title": "{{title}}",
+          "notes": "Heard by Bee, {{when}}"
+        }
+      },
+      "response": {
+        "link": "url",
+        "result": "id"
+      }
+    }
+  },
+  "routes": {
+    "Todos": {
+      "to": "tasks",
+      "on": [
+        "todo"
+      ]
+    }
+  }
+}

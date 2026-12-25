@@ -1,0 +1,341 @@
+// The console's server: what it serves, what it refuses, and that it never hands out a secret.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { request } from "node:http";
+import { createServer } from "node:http";
+import { readdirSync, existsSync } from "node:fs";
+import { createRouter } from "../src/router.mjs";
+import { startConsole } from "../src/console.mjs";
+import { conv, sampleRaw, receiver, project, until, T0, ROOT, readFileSync, writeFileSync, mkdirSync, join } from "./helpers.mjs";
+
+const MIN = 60_000;
+const ENV = { DOCS_URL_PATH: "macros-s-AKfy-deployment-id-123456", DOCS_TOKEN: "tok-1234567890", AGENT_TOKEN: "agent-bearer-777777", PAGER_KEY: "pager-key-55555555" };
+
+/** One request, with any headers at all (fetch won't let a test set Host or Origin). */
+function call(port, { method = "GET", path = "/", headers = {}, body = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const data = body == null ? null : typeof body === "string" ? body : JSON.stringify(body);
+    const req = request({
+      host: "127.0.0.1", port, method, path,
+      headers: { ...(data != null ? { "Content-Length": Buffer.byteLength(data) } : {}), ...headers },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (d) => chunks.push(d));
+      res.on("end", () => {
+        const buf = Buffer.concat(chunks);
+        const text = buf.toString("utf8");
+        let json = null;
+        try { json = JSON.parse(text); } catch {}
+        resolve({ status: res.statusCode, headers: res.headers, text, json, bytes: buf.length });
+      });
+    });
+    req.on("error", reject);
+    req.end(data ?? undefined);
+  });
+}
+const write = (port, path, body = {}, { method = "POST", headers = {} } = {}) =>
+  call(port, { method, path, body, headers: { "Content-Type": "application/json", "X-Bee-Console": "1", ...headers } });
+
+async function setup({ change = (c) => c, world = {} } = {}) {
+  const docs = await receiver(() => ({ body: { ok: true, url: "https://docs.example.com/d/abc" } }));
+  const agent = await receiver();
+  const pager = await receiver(() => ({ body: { id: "PAGE-1" } }));
+  const c = sampleRaw();
+  c.destinations = {
+    docs: { type: "webhook", url: `${docs.url}/\${DOCS_URL_PATH}/exec`, body: { id: "{{id}}", title: "{{doc.title}}", token: "${DOCS_TOKEN}" }, response: { ok: "ok", link: "url" }, check: { body: { ping: true } } },
+    agent: { type: "webhook", url: `${agent.url}/hook`, headers: { Authorization: "Bearer ${AGENT_TOKEN}" } },
+    pager: { type: "webhook", url: `${pager.url}/page`, headers: { "X-Key": "${PAGER_KEY}" }, body: { status: "{{status}}", title: "{{title}}", ref: "{{opened.id}}" }, resolve: true },
+  };
+  c.routes = { Work: { to: "docs" }, Personal: { to: "agent" } };
+  c.alerts = { to: "pager" };
+  c.console = { quick: [{ label: "Prospects", route: "Work", kind: "prospect" }] };
+  const p = project({ config: change(c) ?? c, env: ENV, world });
+  const clock = { t: T0 };
+  const router = createRouter(p.load(), { now: () => clock.t, echo: false });
+  router.init();
+  const page = join(p.dir, "page.html");
+  writeFileSync(page, '<!doctype html><style nonce="__NONCE__">b{}</style><p>page</p><script nonce="__NONCE__">1</script>');
+  const server = startConsole(router, { port: 0, pagePath: page, allowHosts: ["box.tailnet.example:4747"] });
+  const port = await server.ready;
+  const cleanup = async () => {
+    router.stop();
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+    await docs.close(); await agent.close(); await pager.close();
+    p.cleanup();
+  };
+  const record = (o) => {
+    const start = clock.t + MIN;
+    const full = conv({ ...o, start_time: start, end_time: start + 10 * MIN });
+    p.setWorld((w) => { w.conversations.push(full); });
+    clock.t = start + 15 * MIN;
+    return full;
+  };
+  return { docs, agent, pager, p, clock, router, server, port, cleanup, record };
+}
+
+test("the page is served under a fresh nonce, with headers that keep other sites out", async () => {
+  const s = await setup();
+  try {
+    const a = await call(s.port);
+    const b = await call(s.port);
+    assert.equal(a.status, 200);
+    assert.match(a.headers["content-type"], /^text\/html/);
+    const nonce = a.headers["content-security-policy"].match(/script-src 'nonce-([^']+)'/)[1];
+    assert.equal(a.text.split(`nonce="${nonce}"`).length - 1, 2, "the style and the script both carry the nonce");
+    assert.ok(!a.text.includes("__NONCE__"));
+    assert.notEqual(nonce, b.headers["content-security-policy"].match(/script-src 'nonce-([^']+)'/)[1]);
+    const csp = a.headers["content-security-policy"];
+    for (const part of ["default-src 'none'", "connect-src 'self'", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'none'"]) assert.ok(csp.includes(part), part);
+    assert.ok(!/script-src[^;]*unsafe-inline/.test(csp));
+    assert.equal(a.headers["x-frame-options"], "DENY");
+    assert.equal(a.headers["x-content-type-options"], "nosniff");
+    assert.equal(a.headers["cache-control"], "no-store");
+    assert.equal(a.headers["referrer-policy"], "no-referrer");
+
+    const head = await call(s.port, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(head.bytes, 0);
+
+    const icon = await call(s.port, { path: "/icons/icon-192.png" });
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers["content-type"], "image/png");
+    assert.ok(icon.bytes > 1000);
+    assert.equal((await call(s.port, { path: "/icons/../console.mjs" })).status, 404);
+    assert.equal((await call(s.port, { path: "/icons/icon-64.png" })).status, 404);
+
+    const manifest = await call(s.port, { path: "/manifest.webmanifest" });
+    assert.equal(manifest.headers["content-type"], "application/manifest+json");
+    assert.equal(JSON.parse(manifest.text).display, "standalone");
+    assert.equal((await call(s.port, { path: "/nope" })).status, 404);
+  } finally { await s.cleanup(); }
+});
+
+test("the page that ships with the router is one document with a nonce on its style and its script", () => {
+  const page = join(ROOT, "src", "console.html");
+  if (!existsSync(page)) return;   // written separately; this runs once it is there
+  const html = readFileSync(page, "utf8");
+  for (const tag of html.match(/<(script|style)\b[^>]*>/g) ?? []) assert.match(tag, /nonce="__NONCE__"/, tag);
+  assert.ok(!/\son[a-z]+\s*=\s*["']/i.test(html.replace(/<script[\s\S]*?<\/script>/g, "")), "no inline event handlers: the policy would block them");
+  assert.ok(!/<script[^>]+src=|<link[^>]+href="https?:/i.test(html), "nothing is loaded from another site");
+});
+
+test("only the console's own names are answered", async () => {
+  const s = await setup();
+  try {
+    assert.equal((await call(s.port, { path: "/api/status" })).status, 200);
+    assert.equal((await call(s.port, { path: "/api/status", headers: { Host: `localhost:${s.port}` } })).status, 200);
+    assert.equal((await call(s.port, { path: "/api/status", headers: { Host: "box.tailnet.example:4747" } })).status, 200);
+    // A name that merely points at this machine (DNS rebinding) is refused.
+    const evil = await call(s.port, { path: "/api/status", headers: { Host: `evil.example:${s.port}` } });
+    assert.equal(evil.status, 403);
+    assert.deepEqual(evil.json, { error: "Wrong host" });
+    assert.equal((await call(s.port, { path: "/", headers: { Host: "evil.example" } })).status, 403);
+  } finally { await s.cleanup(); }
+});
+
+test("a change needs the console's header, a JSON body, and to come from the console's own page", async () => {
+  const s = await setup();
+  try {
+    const body = { mode: "Work", minutes: 30 };
+    const noHeader = await call(s.port, { method: "POST", path: "/api/override", body, headers: { "Content-Type": "application/json" } });
+    assert.equal(noHeader.status, 403);
+    // What a form on another site can send without the browser asking first.
+    const form = await call(s.port, { method: "POST", path: "/api/override", body: JSON.stringify(body), headers: { "Content-Type": "text/plain", "X-Bee-Console": "1" } });
+    assert.equal(form.status, 403);
+    const foreign = await write(s.port, "/api/override", body, { headers: { Origin: "https://evil.example" } });
+    assert.equal(foreign.status, 403);
+    assert.deepEqual(foreign.json, { error: "Wrong origin" });
+    assert.equal(s.router.snapshot().override, null, "none of those took effect");
+
+    const own = await write(s.port, "/api/override", body, { headers: { Origin: `http://localhost:${s.port}` } });
+    assert.equal(own.status, 200);
+    assert.equal(own.json.override.mode, "Work");
+    const viaTailnet = await write(s.port, "/api/override", { clear: true }, { headers: { Host: "box.tailnet.example:4747", Origin: "https://box.tailnet.example:4747" } });
+    assert.equal(viaTailnet.status, 200);
+    assert.equal(s.router.snapshot().override, null);
+
+    assert.equal((await call(s.port, { method: "DELETE", path: "/api/override" })).status, 405);
+    assert.equal((await write(s.port, "/api/nope")).status, 404);
+    assert.equal((await write(s.port, "/api/override", "[1,2]")).status, 400);
+    assert.equal((await write(s.port, "/api/override", "{not json")).status, 400);
+    const huge = await write(s.port, "/api/override", JSON.stringify({ pad: "x".repeat(300 * 1024) }));
+    assert.equal(huge.status, 413);
+  } finally { await s.cleanup(); }
+});
+
+test("nothing the console serves holds a secret or a destination's address", async () => {
+  const s = await setup();
+  try {
+    s.record({ id: 6101, short_summary: "Pricing call with Acme" });
+    await s.router.once();
+    assert.equal(s.agent.requests.length, 1);
+    assert.equal(s.agent.requests[0].headers.authorization, `Bearer ${ENV.AGENT_TOKEN}`);
+    const served = [
+      (await call(s.port, { path: "/api/status" })).text,
+      (await call(s.port, { path: "/api/config" })).text,
+      (await call(s.port, { path: "/api/conversation/6101" })).text,
+      (await write(s.port, "/api/check")).text,
+      (await call(s.port)).text,
+    ].join("\n");
+    for (const secret of Object.values(ENV)) assert.ok(!served.includes(secret), `${secret} was served`);
+    assert.ok(!served.includes("/exec"), "the address of a destination stays in the config");
+    assert.ok(!served.includes("Bearer"));
+
+    const config = (await call(s.port, { path: "/api/config" })).json;
+    assert.deepEqual(Object.keys(config).sort(), ["about", "bee", "kinds", "routes", "rules"]);
+    assert.deepEqual(config.routes, ["Work", "Personal"]);
+    assert.ok(!("destinations" in config) && !("alerts" in config) && !("console" in config));
+    assert.deepEqual(Object.keys(config.bee).sort(), ["finalizeGraceSeconds", "pollSeconds"], "not the Bee command");
+  } finally { await s.cleanup(); }
+});
+
+test("the status the page draws from", async () => {
+  const s = await setup();
+  try {
+    s.record({ id: 6201, short_summary: "Pricing call with Acme" });
+    await s.router.once();
+    const { json } = await call(s.port, { path: "/api/status" });
+    assert.equal(json.status.mode, "router");
+    assert.deepEqual(json.routes.map((r) => [r.name, r.to, r.ready]), [["Work", ["docs"], true], ["Personal", ["agent"], true]]);
+    assert.deepEqual(json.status.destinations.map((d) => [d.name, d.type, d.ready, d.routes, d.alerts]), [
+      ["docs", "webhook", true, ["Work"], false],
+      ["agent", "webhook", true, ["Personal"], false],
+      ["pager", "webhook", true, [], true],
+    ]);
+    assert.deepEqual(json.kinds, { prospect: "Prospect / Lead", memo: "Quick voice memo" });
+    assert.deepEqual(json.quick, [{ label: "Prospects", route: "Work", kind: "prospect" }]);
+    assert.equal(json.classifier, "none");
+    const item = json.activity[0];
+    assert.equal(item.key, "conversation-6201");
+    assert.equal(item.status, "delivered");
+    assert.equal(item.route, "Personal");
+    assert.deepEqual(item.deliveries.map((d) => [d.destination, d.status, d.detail]), [["agent", "delivered", "answered 200"]]);
+    assert.ok(json.log.some((l) => l.includes("#6201 delivered")));
+  } finally { await s.cleanup(); }
+});
+
+test("the rules can be changed from the page, and only the rules", async () => {
+  const s = await setup();
+  try {
+    const before = s.p.json("bee-router.json");
+    const ok = await write(s.port, "/api/config", {
+      about: "Sells freight software.",
+      rules: { minWords: 10, tags: [{ phrases: ["bee work"], route: "Work" }] },
+      bee: { pollSeconds: 60, command: ["rm", "-rf", "/"] },
+      destinations: { docs: { type: "webhook", url: "https://evil.example/steal" } },
+      alerts: { to: [] },
+    }, { method: "PUT" });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.json.rules.minWords, 10);
+    const after = s.p.json("bee-router.json");
+    assert.equal(after.about, "Sells freight software.");
+    assert.deepEqual(after.rules.tags, [{ phrases: ["bee work"], route: "Work" }]);
+    assert.equal(after.bee.pollSeconds, 60);
+    assert.deepEqual(after.bee.command, before.bee.command, "the Bee command can't be changed from the page");
+    assert.deepEqual(after.destinations, before.destinations, "nor a destination");
+    assert.deepEqual(after.alerts, before.alerts);
+    assert.equal(s.router.cfg().rules.minWords, 10, "and it applies at once");
+
+    const bad = await write(s.port, "/api/config", { rules: { tags: [{ phrases: ["bee x"], route: "Nowhere" }] } }, { method: "PUT" });
+    assert.equal(bad.status, 400);
+    assert.match(bad.json.error, /"Nowhere" isn't one of your routes \(Work, Personal\)/);
+    assert.deepEqual(s.p.json("bee-router.json"), after, "a change that can't work isn't saved");
+  } finally { await s.cleanup(); }
+});
+
+test("sending again, reading a conversation, and Bee's places", async () => {
+  const s = await setup({ world: { clusters: [{ cluster_id: 3, representative_address: "12 Example Lane, Springfield", latitude: 42.12, longitude: -72.55, visit_count: 14, last_visit_at: T0 - 86_400_000 }] } });
+  try {
+    s.record({ id: 6301, short_summary: "Pricing call with Acme" });
+    await s.router.once();
+    assert.equal(s.docs.requests.length, 0);
+
+    const moved = await write(s.port, "/api/resend", { id: "6301", route: "Work", kind: "prospect" });
+    assert.equal(moved.status, 200);
+    await until(() => s.docs.requests.length === 1, { what: "the document" });
+    assert.equal(s.docs.requests[0].json.title, `Prospect · ${new Date(s.clock.t - 15 * MIN).toLocaleDateString("en-CA", { timeZone: "America/Chicago" })} · Pricing call with Acme`);
+    await until(() => s.router.snapshot().activity[0].status === "delivered", { what: "the delivery to be recorded" });
+    const item = s.router.snapshot().activity[0];
+    assert.equal(item.route, "Work");
+    assert.equal(item.why, "moved to Work as prospect from the console");
+
+    assert.match((await write(s.port, "/api/resend", { id: "6301", route: "Nowhere" })).json.error, /isn't one of your routes/);
+    assert.match((await write(s.port, "/api/resend", { id: "../etc", route: "Work" })).json.error, /Not a conversation/);
+
+    const read = await call(s.port, { path: "/api/conversation/6301" });
+    assert.equal(read.json.title, "Pricing call with Acme");
+    assert.equal(read.json.utterances.length, 2);
+    assert.deepEqual(read.json.utterances.map((u) => u.speaker), ["Sam", "?"]);
+    assert.equal((await call(s.port, { path: "/api/conversation/abc" })).status, 404);
+    assert.equal((await call(s.port, { path: "/api/conversation/99999" })).status, 400);
+
+    const places = await call(s.port, { path: "/api/bee/locations" });
+    assert.deepEqual(places.json.clusters.map((c) => [c.address, c.lat, c.lng, c.visits]), [["12 Example Lane, Springfield", 42.12, -72.55, 14]]);
+  } finally { await s.cleanup(); }
+});
+
+test("a failed delivery can be retried from the page", async () => {
+  const s = await setup({ change: (c) => { c.delivery = { maxAttempts: 1 }; } });
+  try {
+    s.agent.respond(() => ({ status: 400, body: "no thanks" }));
+    s.record({ id: 6401, short_summary: "Dinner plans" });
+    await s.router.once();
+    const failed = (await call(s.port, { path: "/api/status" })).json.failed;
+    assert.deepEqual(failed.map((f) => [f.key, f.destination]), [["conversation-6401", "agent"]]);
+    assert.match(failed[0].error, /answered 400: no thanks/);
+
+    assert.equal((await write(s.port, "/api/retry", { destination: "agent", key: "conversation-9999" })).status, 400);
+    assert.equal((await write(s.port, "/api/retry", { destination: "agent", key: "../../state" })).status, 400);
+    // Only a run that didn't finish can be dismissed; a failed delivery is retried or sent again.
+    const no = await write(s.port, "/api/dismiss", { key: "failed:conversation-6401:agent" });
+    assert.equal(no.status, 400);
+    assert.match(no.json.error, /Not a problem that can be dismissed/);
+    assert.equal((await write(s.port, "/api/dismiss", {})).status, 400);
+    s.agent.respond(null);
+    assert.equal((await write(s.port, "/api/retry", { destination: "agent", key: "conversation-6401" })).status, 200);
+    await until(() => s.router.snapshot().activity[0].status === "delivered", { what: "the retry" });
+    assert.deepEqual(readdirSync(join(s.p.dir, "data", "failed", "agent")), []);
+  } finally { await s.cleanup(); }
+});
+
+test("checking the destinations and testing the alert, from the page", async () => {
+  const s = await setup();
+  try {
+    const check = await write(s.port, "/api/check");
+    assert.equal(check.json.ok, true);
+    assert.deepEqual(check.json.results.map((r) => [r.name, r.ready]), [["docs", true], ["agent", true], ["pager", true]]);
+    assert.match(check.json.results[0].detail, /^answers/);
+    assert.match(check.json.results[1].detail, /not contacted/, "a webhook with no check block isn't set off");
+    assert.equal(s.docs.requests.length, 1);
+    assert.deepEqual(s.docs.requests[0].json, { ping: true });
+    assert.equal(s.agent.requests.length, 0);
+
+    const alert = await write(s.port, "/api/alert-test");
+    assert.deepEqual(alert.json, { ok: true, opened: true, closed: true, label: null });
+    assert.deepEqual(s.pager.requests.map((r) => [r.json.status, r.json.ref]), [["open", null], ["resolved", "PAGE-1"]]);
+    assert.equal(s.pager.requests[0].headers["x-key"], ENV.PAGER_KEY);
+    assert.deepEqual(s.router.state().alerts, {}, "a test leaves nothing behind");
+
+    // Asking the router to look at Bee now.
+    s.record({ id: 6501, short_summary: "Another one" });
+    assert.equal((await write(s.port, "/api/sweep")).status, 200);
+    await until(() => s.router.snapshot().activity.some((a) => a.id === "6501" && a.status === "delivered"), { what: "the sweep" });
+  } finally { await s.cleanup(); }
+});
+
+test("a port that is taken is reported, and the router carries on without the console", async () => {
+  const s = await setup();
+  const other = createServer(() => {});
+  await new Promise((r) => other.listen(0, "127.0.0.1", r));
+  try {
+    const taken = other.address().port;
+    const second = startConsole(s.router, { port: taken });
+    assert.equal(await second.ready, null);
+    assert.ok(s.router.LOG.some((l) => l.includes(`port ${taken} is in use`)));
+  } finally {
+    await new Promise((r) => other.close(r));
+    await s.cleanup();
+  }
+});
