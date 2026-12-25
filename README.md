@@ -548,7 +548,7 @@ and tell the router the name it will be reached by:
 |---|---|
 | `enabled` | `false` for no console (or run with `--no-console`) |
 | `port`, `host` | Default 4747 on 127.0.0.1 |
-| `allowHosts` | Other names it answers to. Requests for any other name are refused |
+| `allowHosts` | Other names it answers to, each as the browser sends it (with the port, when the address has one). Any other name is refused, and opening the console under one says which name to add |
 | `url` | The address to put in alerts, when it isn't `https://<the first allowed host>` |
 | `quick` | Buttons for "send everything here for a while". Default: one per route |
 

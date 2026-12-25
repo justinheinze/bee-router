@@ -131,7 +131,28 @@ test("only the console's own names are answered", async () => {
     const evil = await call(s.port, { path: "/api/status", headers: { Host: `evil.example:${s.port}` } });
     assert.equal(evil.status, 403);
     assert.deepEqual(evil.json, { error: "Wrong host" });
-    assert.equal((await call(s.port, { path: "/", headers: { Host: "evil.example" } })).status, 403);
+
+    // Someone opening the console under a name it wasn't told about reads what to add, and nothing else.
+    const lost = await call(s.port, { path: "/", headers: { Host: "mybox.tailnet-name.ts.net" } });
+    assert.equal(lost.status, 403);
+    assert.match(lost.headers["content-type"], /^text\/plain/);
+    assert.equal(lost.headers["x-content-type-options"], "nosniff");
+    assert.match(lost.text, /^bee-router's console doesn't answer to "mybox\.tailnet-name\.ts\.net"\.\n/);
+    assert.match(lost.text, /\n {2}"console": \{ "allowHosts": \["mybox\.tailnet-name\.ts\.net"\] \}\n/);
+    assert.ok(lost.bytes < 600, "no page, no data");
+    // What isn't a host name isn't repeated back.
+    const odd = await call(s.port, { path: "/anything", headers: { Host: 'x"><script>alert(1)</script>' } });
+    assert.equal(odd.status, 403);
+    assert.ok(!odd.text.includes("script"));
+    assert.match(odd.text, /doesn't answer to that name\./);
+    // The line it prints is the one that works: a console told that name answers to it.
+    const [, named] = lost.text.match(/"allowHosts": \["([^"]+)"\]/);
+    const told = startConsole(s.router, { port: 0, pagePath: join(s.p.dir, "page.html"), allowHosts: [named] });
+    try {
+      const reached = await call(await told.ready, { path: "/", headers: { Host: "mybox.tailnet-name.ts.net" } });
+      assert.equal(reached.status, 200);
+      assert.match(reached.headers["content-type"], /^text\/html/);
+    } finally { told.closeAllConnections?.(); await new Promise((r) => told.close(r)); }
   } finally { await s.cleanup(); }
 });
 

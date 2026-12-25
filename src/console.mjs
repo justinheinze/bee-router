@@ -62,7 +62,14 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
       res.writeHead(code, headers(type));
       res.end(type === "application/json" ? JSON.stringify(body) : body);
     };
-    if (!allowed.has(String(req.headers.host ?? "").toLowerCase())) return send(403, { error: "Wrong host" });
+    const hostName = String(req.headers.host ?? "");
+    if (!allowed.has(hostName.toLowerCase())) {
+      // The page's own requests get the short answer it understands. Someone opening the console
+      // in a browser under a name it wasn't told about gets told what to add. Either way, nothing
+      // about the router is in the answer.
+      const opening = (req.method === "GET" || req.method === "HEAD") && !String(req.url ?? "").startsWith("/api/");
+      return opening ? send(403, wrongHost(hostName), "text/plain; charset=utf-8") : send(403, { error: "Wrong host" });
+    }
 
     let url;
     try { url = new URL(req.url, "http://x"); } catch { return send(400, { error: "Bad request" }); }
@@ -133,6 +140,23 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
     });
   });
   return server;
+}
+
+/** What someone reads who opens the console under a name it doesn't answer to. Plain text. */
+function wrongHost(host) {
+  // Only something that looks like a host name is repeated back.
+  const name = /^[A-Za-z0-9.:[\]-]{1,255}$/.test(host) ? host : null;
+  return [
+    `bee-router's console doesn't answer to ${name ? `"${name}"` : "that name"}.`,
+    "",
+    "If this is how you reach it, add the name to the router's config file and restart the router:",
+    "",
+    `  "console": { "allowHosts": ["${name ?? "the name in your address bar"}"] }`,
+    "",
+    "The console answers only to names it has been told about, so that a page on another site",
+    "can't reach it through your browser.",
+    "",
+  ].join("\n");
 }
 
 function readBody(req) {
