@@ -351,7 +351,9 @@ Skip tags are heard anywhere; routing tags only at the start or the end (`rules.
 
 **Schedules** match a conversation by when it started: dates (`from`, `to`), weekdays (`days`),
 `hours` ("22:00-02:00" runs past midnight), and optionally a venue (`near`). `timeZone` is the
-zone those are read in.
+zone those are read in. When two overlap, the one listed first decides, so a trade show goes
+above the office hours it falls in. The console puts a new one with dates ahead of the weekly
+ones, in date order, and a schedule's Order field there moves it.
 
 **Places** match where it was recorded. `"mode": "hint"` (the default) tells the classifier where
 you were, and decides when the classifier can't. `"mode": "force"` routes by the place alone.
@@ -491,9 +493,11 @@ of the exact body with your secret. Other schemes, for receivers that already ch
 - **Down** (no answer, `429`, `5xx`, a program that isn't installed, exit code 75): the items wait
   and are sent when it is back. No retry is used, however long it takes.
 - **Refused** (any other error): tried again after about 1, 2, 5 and 15 minutes (`delivery.backoffSeconds`).
-  After `delivery.maxAttempts` (5) the item is set aside, and an alert goes out at once. The
-  console shows it with two buttons: Retry sends it again with all its tries, and Dismiss gives up
-  on it (it isn't sent, and its alert closes). With no console, moving its file from
+  After `delivery.maxAttempts` (5) the item is set aside, and an alert goes out at once. With
+  more tries than waits, the last wait is used again. Both can be changed in the console, under
+  Settings, and apply from the next refusal. The console shows an item that was set aside with
+  two buttons: Retry sends it again with all its tries, and Dismiss gives up on it (it isn't
+  sent, and its alert closes). With no console, moving its file from
   `data/failed/<destination>/` back to `data/queue/<destination>/` is the same retry, and deleting
   the file is the same dismissal.
 - **Not set up** (a `${SETTING}` is missing): the items wait until it is.
@@ -538,13 +542,19 @@ it. [recipes/alerts.md](recipes/alerts.md) has ntfy, Slack and a task list.
 ## The console
 
 `http://localhost:4747` while the router runs. What happened to each item and why, what is
-waiting or failed, send again or move to another route, a pause, and the rules: tags, schedules,
-places and the numbers. Destinations and secrets are not shown and can't be changed there.
+waiting or failed, send again or move to another route, a pause, and the rules: tags, schedules
+and which of two that overlap wins, places, and the numbers (among them how often a refused
+delivery is tried again, and how long a problem lasts before an alert). Destinations and secrets
+are not shown and can't be changed there.
 
 Opening an item shows what it holds: a conversation's summary and transcript, a todo, a voice
 note with what Bee heard and what it answered, a daily summary, a fact. The console asks Bee for
 it when you open it, and writes none of it to disk. When Bee isn't answering, an item the
 router still holds (waiting to be delivered, or set aside) is shown from its own copy.
+
+The console can be open in two tabs, or on a phone and a laptop, at once. A change made in one is
+made to the settings as they are now, so it never undoes a change made in the other. Where both
+changed the same thing, the later one is told so and nothing is overwritten.
 
 The console has no sign-in, so it listens on this machine only. To open it from your phone, put
 it on a private network rather than the internet: with Tailscale, `tailscale serve --bg 4747`,
@@ -587,7 +597,8 @@ they are safe to use while it is running. Save an item to test with
 `service install` writes a systemd user unit on Linux or a launchd agent on macOS and starts it.
 On Linux, `loginctl enable-linger` keeps it running while you are logged out. After editing the
 config by hand, `systemctl --user reload bee-router` (or sending the process `SIGHUP`) reads it
-again; changes to the console's own settings need a restart.
+again; changes to the console's own settings need a restart. Until the router has read the file
+again, the console says so and saves nothing, because a save would undo the edit.
 
 ## Where things are kept
 

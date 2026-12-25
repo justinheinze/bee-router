@@ -252,6 +252,12 @@
   .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; max-width: 430px; margin-top: 5px; }
   .days .pill { padding: 0; }
   .order { color: var(--muted); font-size: 13px; max-width: 70ch; margin-top: 16px; }
+  .group { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .group h2 { font-size: 15px; font-weight: 650; margin-bottom: 12px; }
+  .group > .hint { max-width: 70ch; margin-top: 12px; }
+  .group > .hint + .hint { margin-top: 6px; }
+  .group > .hint:empty { display: none; }
+  .group > .hint:empty + .hint { margin-top: 12px; }
   .dst { padding: 11px 16px 13px; border-top: 1px solid var(--line); }
   .dst:first-child { border-top: 0; }
   .dst-t { display: flex; align-items: baseline; gap: 2px 10px; flex-wrap: wrap; font-weight: 600; overflow-wrap: anywhere; }
@@ -377,12 +383,13 @@
         <a href="#rules/tags">Tags</a><a href="#rules/schedules">Schedules</a><a href="#rules/places">Places</a>
       </nav>
       <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
+      <div data-file-note></div>
 
       <div data-sub="tags">
         <p class="intro" id="tagsIntro"></p>
         <div class="card pad">
           <div id="tagList"></div>
-          <div class="actions"><span class="msg" id="tagMsg" role="status"></span><button type="button" id="addTag">Add a tag</button><button type="button" class="primary" id="saveTags">Save tags</button></div>
+          <div class="actions"><span class="msg" id="tagMsg" role="status"></span><button type="button" class="link" id="discardTags" hidden>Discard changes</button><button type="button" id="addTag">Add a tag</button><button type="button" class="primary" id="saveTags">Save tags</button></div>
         </div>
       </div>
 
@@ -410,6 +417,7 @@
             <div class="grid" style="margin-top: 14px">
               <label class="field">Venue location (optional)<input name="near" placeholder="42.1015, -72.5898" inputmode="text" autocomplete="off"><div class="hint">Paste coordinates from Maps. Only conversations there count.</div></label>
               <label class="field">Within (meters)<input name="radius" type="number" min="20" step="10" value="800" inputmode="numeric"></label>
+              <label class="field" id="scheduleOrderField" hidden>Order<select name="order"></select><div class="hint">When two schedules overlap, the earlier one wins.</div></label>
             </div>
             <label class="check" data-needs-classifier><input type="checkbox" name="filterNoise" checked> Skip obvious background noise and small talk during this schedule</label>
             <div class="actions"><span class="msg" id="scheduleMsg" role="status"></span><button type="button" class="link" id="cancelSchedule">Cancel</button><button class="primary">Save schedule</button></div>
@@ -449,6 +457,7 @@
         <a href="#settings/general">General</a><a href="#settings/destinations">Destinations</a><a href="#settings/log">Log</a>
       </nav>
       <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
+      <div data-file-note></div>
 
       <div data-sub="general">
         <form class="card pad" id="settingsForm">
@@ -460,6 +469,16 @@
             <label class="field">Wait for Bee’s final transcript (seconds)<input name="finalizeGraceSeconds" type="number" min="0" max="600" required inputmode="numeric"></label>
             <label class="field">Also check Bee every (seconds)<input name="pollSeconds" type="number" min="30" required inputmode="numeric"></label>
             <label class="field" id="modelField" hidden>Claude model<select name="model"></select></label>
+            <label class="field" id="alertField" hidden>Alert when a problem has lasted (minutes)<input name="afterMinutes" type="number" min="0" step="any" required inputmode="decimal"></label>
+          </div>
+          <div class="group" role="group" aria-labelledby="retryTitle">
+            <h2 id="retryTitle">When a destination refuses a delivery</h2>
+            <div class="grid">
+              <label class="field">Try it up to (times)<input name="maxAttempts" type="number" min="1" step="1" required inputmode="numeric"></label>
+              <label class="field">Wait before each new try (seconds)<input name="backoffSeconds" required inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="60, 120, 300, 900"></label>
+            </div>
+            <p class="hint" id="retryHint"></p>
+            <p class="hint">A destination that isn’t answering at all uses up no tries. What goes to it waits until it answers.</p>
           </div>
           <div class="actions"><span class="msg" id="setMsg" role="status"></span><button class="primary">Save settings</button></div>
         </form>
@@ -508,7 +527,9 @@ let view = "activity", editingSchedule = null, editingPlace = null, clusters = n
 const sub = { rules: "tags", settings: "general" };
 let filter = "all", query = "", ovFor = stored("bee.ovFor", "60");
 const expanded = new Set(), previews = new Map(), transcriptOpen = new Set(), busy = new Set(), sendKind = new Map();
-let armed = null, armTimer = null, tagsDirty = false, settingsDirty = false;
+let armed = null, armTimer = null, tagsDirty = false, settingsDirty = false, saving = false;
+let tagsBase = [];   // the tags the rows on the page were drawn from
+let configSeq = 0;   // goes up each time the page takes the router's settings
 
 // A failure is worded so that it says what to do next.
 function explain(status, error) {
@@ -532,7 +553,7 @@ async function api(method, path, body) {
   }
   let data = null;
   try { data = await res.json(); } catch {}
-  if (!res.ok) throw Object.assign(new Error(explain(res.status, data?.error)), { status: res.status, detail: data?.error });
+  if (!res.ok) throw Object.assign(new Error(explain(res.status, data?.error)), { status: res.status, detail: data?.error, data });
   return data ?? {};
 }
 /** What to say when the router answers the page's own questions with an error. "" when it didn't answer at all. */
@@ -1237,13 +1258,22 @@ async function runArmed(key) {
     busy.delete(key);
     await refresh();
   } else if (what === "delschedule" || what === "delplace") {
-    const list = what === "delschedule" ? "schedules" : "places", i = Number(a), was = config.rules[list][i];
+    const list = what === "delschedule" ? "schedules" : "places", was = config.rules[list]?.[Number(a)];
     if (!was) return repaintArmed();
-    if (!await save({ rules: { [list]: config.rules[list].filter((_, j) => j !== i) } }, null, list)) return repaintArmed();
+    // The entry itself is deleted, wherever it stands by now, and only if it is still as it was.
+    const done = await save((cfg) => {
+      const now = cfg.rules[list] ?? [], at = now.findIndex((o) => same(o, was));
+      if (at < 0) {
+        throw new Error(now.some((o) => o.name === was.name) ? `${was.name} was changed somewhere else, so it wasn’t deleted. Look at it again, then delete it if you still want to.`
+          : `${was.name} was already deleted somewhere else.`);
+      }
+      return { rules: { [list]: now.filter((_, j) => j !== at) } };
+    }, null, list);
+    if (!done) return repaintArmed();
     toast(`Deleted ${was.name}.`);
-    // A form that is open goes on editing the entry it was opened for, which may have moved up.
-    if (list === "schedules" && editingSchedule != null) { if (i === editingSchedule) closeSchedule(); else if (i < editingSchedule) editingSchedule -= 1; }
-    if (list === "places" && editingPlace != null) { if (i === editingPlace) closePlace(); else if (i < editingPlace) editingPlace -= 1; }
+    // A form that is open for another entry goes on editing that one.
+    if (list === "schedules" && editingSchedule?.was && same(editingSchedule.was, was)) closeSchedule();
+    if (list === "places" && editingPlace?.was && same(editingPlace.was, was)) closePlace();
   }
 }
 
@@ -1307,39 +1337,91 @@ $("#checkNow").addEventListener("click", async (e) => {
 });
 
 // ---- config
+/** Takes the router's settings in place of the page's. A delete armed on a list is let go: its row may be another entry now. */
+function adopt(next) {
+  if (armed && /^del(?:schedule|place)\|/.test(armed)) { clearTimeout(armTimer); armed = null; }
+  config = next;
+  configSeq += 1;
+}
+
 /**
- * Saves a change to the rules or settings. For a list (guard: "tags", "schedules" or "places") the
- * whole list is sent, so first make sure nobody changed it since this page read it.
+ * Saves a change to the rules or settings. change(settings) gives what to send, made from the
+ * settings it is handed: the page's own at first. If those were changed somewhere else since the
+ * page read them (another tab, another device), the router saves nothing and hands back the
+ * settings as they are; the change is then made to those instead, so nothing of the other's is
+ * undone and nobody has to reload. change() throws to say the change can't be made to them (the
+ * entry it edits is gone, say), and that is what the person is told.
  */
-async function save(patch, msgEl, guard = null) {
+async function save(change, msgEl, what = null) {
   // With no line to write on (a delete from a list), only a failure is said, as a toast.
   const tell = (text, cls) => { if (msgEl) say(msgEl, text, cls); else if (cls === "err") toast(text); };
+  if (saving) { tell("The last change is still being saved. Try again in a moment.", "err"); return false; }
+  saving = true;
   tell("Saving…");
+  let behind = false;
   try {
-    if (guard && !same((await api("GET", "/api/config")).rules?.[guard], config.rules[guard])) {
-      throw new Error("These were changed somewhere else since this page read them. Reload the page, then make your change again.");
+    for (let round = 0; ; round += 1) {
+      const patch = change(config);
+      try { adopt(await api("PUT", "/api/config", { ...patch, base: config.version })); break; }
+      catch (err) {
+        if (err.status !== 409 || !err.data?.config) throw err;
+        if (round >= 3) throw new Error("The settings keep changing somewhere else. Try again in a moment.");
+        adopt(err.data.config); behind = true;
+      }
     }
-    config = await api("PUT", "/api/config", patch);
-    if (guard === "tags") tagsDirty = false;
-    if (!guard) settingsDirty = false;
+    if (what === "tags") setTagsDirty(false);
+    if (what === "settings") settingsDirty = false;
     renderConfig();
     tell("Saved. In effect now.", "ok");
     return true;
   } catch (err) {
+    if (err.data?.fileChanged) config = { ...config, fileChanged: true };
+    // What was changed somewhere else is shown, even though this change wasn't saved.
+    if (behind || err.data?.fileChanged) renderConfig();
     tell(err.message.replace(/\brules\.(?:tags|schedules|places)\[\d+\](?: \(([^)\n]*)\))?: /g, (m, name) => (name ? `${name}: ` : "")), "err");
     return false;
-  }
+  } finally { saving = false; }
+}
+
+/**
+ * Where the entry a form was opened for stands now, in a list that may have been changed
+ * somewhere else. When it isn't there as it was, the form is pointed at what took its place
+ * (retarget) and the person is told, so that saving again is a choice and not an accident.
+ * hint: where it stood when the form was opened.
+ */
+function findEntry(list, old, retarget, hint = -1) {
+  // Where it stood, if it still stands there: two entries can say the same.
+  const at = same(list[hint], old) ? hint : list.findIndex((o) => same(o, old));
+  if (at >= 0) return at;
+  const now = list.find((o) => o.name === old.name) ?? null;
+  retarget(now);
+  throw new Error(now ? `${old.name} was changed somewhere else while you were editing it. Save again to replace it with what’s here.`
+    : `${old.name} was deleted somewhere else while you were editing it. Save again to add it back.`);
 }
 
 const editing = () => tagsDirty || settingsDirty || !$("#scheduleForm").hidden || !$("#placeForm").hidden;
-/** Reads the rules again, in case they were changed on another device or in the file. Never while something is being edited. */
+/** Reads the rules again, in case they were changed on another device or in the file. What is being edited is left as it is. */
 async function rereadConfig() {
-  if (!config || editing()) return;
+  if (!config) return;
+  const seq = configSeq;
   let fresh;
   try { fresh = await api("GET", "/api/config"); } catch { return; }
-  if (editing() || same(fresh, config)) return;
-  config = fresh;
+  if (seq !== configSeq || saving) return;   // a save got there first: what it brought back is newer
+  if (editing()) {
+    // Only whether the file can be saved over is taken now. The rest comes with the next save.
+    if (fresh.fileChanged !== config.fileChanged) { config = { ...config, fileChanged: fresh.fileChanged }; renderFileNote(); }
+    return;
+  }
+  if (same(fresh, config)) return;
+  adopt(fresh);
   renderConfig();
+}
+
+/** Said on Rules and Settings while the config file holds an edit the router hasn't read. */
+function renderFileNote() {
+  const html = config?.fileChanged ? notice("", "The config file was edited by hand",
+    "The router hasn’t read it since, so nothing can be saved from here: saving would undo that edit. Restart the router, or reload it, and this goes away.") : "";
+  for (const el of $$("[data-file-note]")) paint(el, html);
 }
 
 const delButton = (key) => `<button type="button" class="link danger ${armed === key ? "armed" : ""}" data-arm="${key}" data-fk="${key}">${armed === key ? "Tap again to delete" : "Delete"}</button>`;
@@ -1362,6 +1444,8 @@ function renderLists() {
       <div class="entry-a"><button type="button" class="link" data-act="edit-schedule" data-i="${i}" data-fk="es:${i}">Edit</button>${delButton(`delschedule|${i}`)}</div>
       <div class="entry-m">${routeChip(s.route)}${kindChip(s.kind)}${esc(bits.join(" · "))}</div></div>`;
   }).join("")}</div>` : `<div class="card empty"><b>No schedules yet</b><p>Add a trade show, or your office hours, and everything you record then goes to one route.</p></div>`);
+
+  if (!$("#scheduleForm").hidden) fillOrder();
 
   const places = config.rules.places ?? [];
   paint($("#placeList"), places.length ? `<div class="card list">${places.map((p, i) => {
@@ -1402,14 +1486,50 @@ function renderWords() {
   for (const n of $$("[data-needs-classifier]")) n.hidden = !who;
   $("#fallbackField").hidden = routes().length < 2;   // with one route there is nothing to choose
   $("#modelField").hidden = r.classifier?.type !== "claude-cli";
+  $("#alertField").hidden = !dests().some((d) => d.alerts);   // with nowhere to send an alert, there is nothing to time
   const st = last?.status;
   paint($("#about"), st ? `Bee Router ${esc(last.version ?? st.version ?? "")}, running since ${esc(stamp(st.startedAt))}${last.since ? `. It takes in what Bee recorded from ${esc(stamp(last.since))} on` : ""}.` : "");
 }
 
+/** A length of time in the unit that reads best: 45 seconds, 2 min, 1.5 hours. */
+const span = (seconds) => {
+  const round = (n) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
+  if (seconds < 60) return `${round(seconds)} second${seconds === 1 ? "" : "s"}`;
+  if (seconds < 3600) return `${round(seconds / 60)} min`;
+  if (seconds < 86400) { const h = round(seconds / 3600); return `${h} hour${h === 1 ? "" : "s"}`; }
+  const d = round(seconds / 86400);
+  return `${d} day${d === 1 ? "" : "s"}`;
+};
+/** The waits typed into the form, in seconds, or null when they can't be read. */
+const readWaits = (text) => {
+  const parts = String(text).split(/[\s,;]+/).filter(Boolean), waits = parts.map(Number);
+  return parts.length && waits.every((n) => Number.isFinite(n) && n >= 1) ? waits : null;
+};
+/** What the two retry numbers come to, in words. The answer is HTML, and "" while they can't be read. */
+function retryWords(tries, waits) {
+  if (!Number.isInteger(tries) || tries < 1 || !waits) return "";
+  const aside = `set aside under “Couldn’t deliver” on <a href="#activity">Activity</a>, to retry or dismiss`;
+  if (tries === 1) return `A refused delivery isn’t tried again. It is ${aside}.`;
+  // The last wait is used again for every try after the list runs out.
+  const used = Array.from({ length: tries - 1 }, (_, i) => waits[Math.min(i, waits.length - 1)]);
+  let run = 1;
+  while (run < used.length && used[used.length - 1 - run] === used.at(-1)) run += 1;
+  const head = run > 1 ? used.slice(0, -run) : used;
+  const when = run === 1 ? `after ${andList(head.map(span))}` : head.length ? `after ${andList(head.map(span))}, then every ${span(used.at(-1))}` : `every ${span(used.at(-1))}`;
+  const spare = waits.length - used.length;
+  return `A refused delivery is tried ${tries} times over about ${span(used.reduce((a, b) => a + b, 0))}: again ${when}. Then it is ${aside}.${
+    spare > 0 ? ` With ${tries} tries, the last ${spare === 1 ? "wait is" : `${spare} waits are`} never reached.` : ""}`;
+}
+function renderRetryWords() {
+  const f = $("#settingsForm");
+  paint($("#retryHint"), retryWords(f.maxAttempts.value.trim() === "" ? NaN : Number(f.maxAttempts.value), readWaits(f.backoffSeconds.value)));
+}
+
 function renderConfig() {
+  renderFileNote();
   renderLists();
   renderWords();
-  if (!tagsDirty) $("#tagList").innerHTML = (config.rules.tags ?? []).map((t, i) => tagRow(t, i)).join("");
+  if (!tagsDirty) { tagsBase = config.rules.tags ?? []; $("#tagList").innerHTML = tagsBase.map((t, i) => tagRow(t, i)).join(""); }
   if (!settingsDirty) {
     const f = $("#settingsForm"), r = config.rules, model = r.classifier?.model || "sonnet";
     f.about.value = config.about ?? "";
@@ -1420,6 +1540,10 @@ function renderConfig() {
     f.pollSeconds.value = config.bee.pollSeconds;
     f.model.innerHTML = [...MODELS, ...(MODELS.some(([v]) => v === model) ? [] : [[model, model]])]
       .map(([v, l]) => `<option value="${esc(v)}" ${v === model ? "selected" : ""}>${esc(l)}</option>`).join("");
+    f.afterMinutes.value = config.alerts.afterMinutes;
+    f.maxAttempts.value = config.delivery.maxAttempts;
+    f.backoffSeconds.value = config.delivery.backoffSeconds.join(", ");
+    renderRetryWords();
   }
   if (last) renderLive();
 }
@@ -1442,10 +1566,30 @@ function fillKind(form, field, kind) {
   field.hidden = !Object.keys(kinds()).length && !kind;
 }
 
+const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+/**
+ * The Order field of the schedule form: where the schedule it is open for stands among the others
+ * as they are now. A new one has no order (it is placed by its dates), and neither has one alone.
+ * The list can change under an open form; an order that was picked and not saved yet is kept.
+ */
+function fillOrder(opening = false) {
+  const f = $("#scheduleForm"), field = $("#scheduleOrderField"), all = config.rules.schedules ?? [], was = editingSchedule?.was ?? null;
+  if (!was) { field.hidden = true; return; }
+  const at = same(all[editingSchedule.at], was) ? editingSchedule.at : all.findIndex((o) => same(o, was));
+  if (at < 0) return;   // changed or deleted somewhere else: saving says so, and points the form at what is there
+  const picked = !opening && !field.hidden && Number(f.order.value) !== editingSchedule.at ? Number(f.order.value) : null;
+  field.hidden = all.length < 2;
+  if (!opening && at === editingSchedule.at && f.order.options.length === all.length) return;   // nothing moved: a picker that is open is left alone
+  editingSchedule.at = at;
+  const shown = Math.min(picked ?? at, all.length - 1);
+  f.order.innerHTML = all.map((_, j) => `<option value="${j}" ${j === shown ? "selected" : ""}>${ordinal(j + 1)}</option>`).join("");
+}
 function openSchedule(i) {
-  editingSchedule = i;
-  const f = $("#scheduleForm"), s = i == null ? { route: routes()[0] } : config.rules.schedules[i];
+  const f = $("#scheduleForm"), all = config.rules.schedules ?? [], s = i == null ? { route: routes()[0] } : all[i];
+  // The entry itself is remembered, not its number in the list: the list may change under the form.
+  editingSchedule = { was: i == null ? null : s, at: i };
   $("#addSchedule").hidden = true; say($("#scheduleMsg"), "");
+  fillOrder(true);
   f.name.value = s.name ?? ""; f.from.value = s.from ?? ""; f.to.value = s.to ?? "";
   f.route.innerHTML = routeOptions(s.route); fillKind(f, $("#scheduleKindField"), s.kind); f.timeZone.value = s.timeZone ?? "";
   for (const b of $$("#dayPick button")) { const on = (s.days ?? []).includes(b.dataset.day); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
@@ -1461,7 +1605,10 @@ $("#scheduleForm").addEventListener("input", (e) => { if (e.target.name === "fro
 $("#scheduleForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const f = ev.currentTarget, msg = $("#scheduleMsg"), fail = (text) => say(msg, text, "err");
-  const old = editingSchedule == null ? null : config.rules.schedules[editingSchedule];
+  const old = editingSchedule?.was ?? null;
+  // Moved only when another place in the order was picked: left alone, it stays where it stands by now.
+  const picked = old && !$("#scheduleOrderField").hidden ? Number(f.order.value) : null;
+  const moveTo = picked != null && picked !== editingSchedule.at ? picked : null;
   const days = $$("#dayPick .on").map((b) => b.dataset.day).sort((a, b) => DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b));
   const from = f.from.value || null, to = f.to.value || null;
   let near = null;
@@ -1490,23 +1637,29 @@ $("#scheduleForm").addEventListener("submit", async (ev) => {
   if (f.timeZone.value.trim()) s.timeZone = f.timeZone.value.trim();
   if (near) s.near = near;
 
-  let schedules = [...(config.rules.schedules ?? [])];
-  if (old) schedules[editingSchedule] = s;
-  else {
-    // The first one that matches wins, so a new one with dates goes ahead of the weekly ones, in date order.
-    const start = s.from ?? s.to;
-    const at = start ? schedules.findIndex((o) => !(o.from || o.to) || (o.from ?? o.to) > start) : -1;
-    schedules = at < 0 ? [...schedules, s] : [...schedules.slice(0, at), s, ...schedules.slice(at)];
-  }
-  if (await save({ rules: { schedules } }, msg, "schedules")) closeSchedule();
+  const saved = await save((cfg) => {
+    const schedules = [...(cfg.rules.schedules ?? [])];
+    if (old) {
+      const at = findEntry(schedules, old, (now) => { editingSchedule = { was: now, at: editingSchedule?.at ?? null }; fillOrder(); }, editingSchedule?.at ?? -1);
+      if (moveTo == null) schedules[at] = s;
+      else { schedules.splice(at, 1); schedules.splice(Math.min(moveTo, schedules.length), 0, s); }
+    } else {
+      // The first one that matches wins, so a new one with dates goes ahead of the weekly ones, in date order.
+      const start = s.from ?? s.to;
+      const at = start ? schedules.findIndex((o) => !(o.from || o.to) || (o.from ?? o.to) > start) : -1;
+      schedules.splice(at < 0 ? schedules.length : at, 0, s);
+    }
+    return { rules: { schedules } };
+  }, msg, "schedules");
+  if (saved) closeSchedule();
 });
 
 // ---- places
 const PLACE_KEYS = ["name", "lat", "lng", "radiusMeters", "route", "mode", "kind", "filterNoise"];
 function openPlace(i, prefill = null) {
-  editingPlace = i;
   const f = $("#placeForm");
   const p = prefill ?? (i == null ? { route: fallbackRoute() ?? routes()[0], mode: "hint", radiusMeters: 250 } : config.rules.places[i]);
+  editingPlace = { was: i == null ? null : p, at: i ?? -1 };   // the entry itself; its number in the list only tells two alike apart
   $("#addPlace").hidden = true; say($("#placeMsg"), "");
   f.name.value = p.name ?? "";
   f.coords.value = p.lat != null && p.lng != null ? `${Number(p.lat).toFixed(6)}, ${Number(p.lng).toFixed(6)}` : "";
@@ -1530,7 +1683,7 @@ $("#importClusters").addEventListener("click", async (e) => {
 $("#placeForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const f = ev.currentTarget, msg = $("#placeMsg");
-  const old = editingPlace == null ? null : config.rules.places[editingPlace];
+  const old = editingPlace?.was ?? null;
   const at = coords(f.coords.value), radius = Number(f.radius.value) || 250;
   if (!at) return say(msg, "Coordinates look like 42.1200, -72.5500: latitude, then longitude.", "err");
   if (radius < 20) return say(msg, "Make it at least 20 meters wide.", "err");
@@ -1538,9 +1691,12 @@ $("#placeForm").addEventListener("submit", async (ev) => {
   if (f.kind.value) p.kind = f.kind.value;
   if (!$("[data-needs-classifier]", f).hidden) { if (!f.filterNoise.checked) p.filterNoise = false; else if (old && "filterNoise" in old) p.filterNoise = true; }
   else if (old && "filterNoise" in old) p.filterNoise = old.filterNoise;
-  const places = [...(config.rules.places ?? [])];
-  if (old) places[editingPlace] = p; else places.push(p);
-  if (await save({ rules: { places } }, msg, "places")) closePlace();
+  const saved = await save((cfg) => {
+    const places = [...(cfg.rules.places ?? [])];
+    if (old) places[findEntry(places, old, (now) => { editingPlace = { was: now, at: -1 }; }, editingPlace?.at ?? -1)] = p; else places.push(p);
+    return { rules: { places } };
+  }, msg, "places");
+  if (saved) closePlace();
 });
 
 // ---- tags
@@ -1554,16 +1710,41 @@ function tagRow(t, i = "") {
     <label class="field"><span>It goes to</span><select class="dest">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
     <button type="button" class="link danger" data-act="rm-tag">Remove</button></div>`;
 }
-function readTags() {
+/** What a tag says, whatever order its keys are written in. */
+const tagId = (t) => JSON.stringify([t.phrases ?? [], Boolean(t.skip), t.skip ? null : t.route ?? null, t.skip ? null : t.kind ?? null, without(t, TAG_KEYS)]);
+/** The rows as they stand: for each, the tag it reads as, and which of tagsBase it was drawn from (null for a new row). */
+function readTagRows() {
   return $$("#tagList .tagrow").map((row) => {
-    const keep = row.dataset.i === "" ? {} : without(config.rules.tags[Number(row.dataset.i)], TAG_KEYS);
+    const i = row.dataset.i === "" ? null : Number(row.dataset.i);
+    const keep = i == null ? {} : without(tagsBase[i], TAG_KEYS);
     const phrases = $(".phr", row).value.split(",").map((s) => s.trim()).filter(Boolean);
     const d = $(".dest", row).value, cut = d.indexOf("|");
-    if (cut < 0) return { ...keep, phrases, skip: true };
-    return { ...keep, phrases, route: d.slice(0, cut), ...(d.slice(cut + 1) ? { kind: d.slice(cut + 1) } : {}) };
+    const tag = cut < 0 ? { ...keep, phrases, skip: true } : { ...keep, phrases, route: d.slice(0, cut), ...(d.slice(cut + 1) ? { kind: d.slice(cut + 1) } : {}) };
+    return { i, tag };
   });
 }
-function tagsChanged() { tagsDirty = true; say($("#tagMsg"), "Not saved yet."); }
+/**
+ * The tags to save: theirs (the router's list as it is now) with what was done on this page made
+ * to it. was: the list the rows were drawn from. A tag left alone here stays exactly as they have
+ * it, one edited or removed here is edited or removed in theirs, and new rows go at the end.
+ * Throws when a tag edited here was changed or removed by them as well.
+ */
+function mergeTags(was, rows, theirs) {
+  const mine = new Map(rows.filter((r) => r.i != null).map((r) => [r.i, r.tag]));
+  const edited = (j) => mine.has(j) && tagId(mine.get(j)) !== tagId(was[j]);
+  const left = was.map((_, j) => j);   // those of `was` not found in theirs yet
+  const out = [];
+  for (const t of theirs) {
+    const n = left.findIndex((j) => same(was[j], t));
+    if (n < 0) { out.push(t); continue; }   // one they added, or changed
+    const [j] = left.splice(n, 1);
+    if (mine.has(j)) out.push(edited(j) ? mine.get(j) : t);   // not among the rows: removed here
+  }
+  if (left.some(edited)) throw new Error("A tag you changed here was changed or removed somewhere else too. Discard changes to see the tags as they are now, then make your change again.");
+  return [...out, ...rows.filter((r) => r.i == null).map((r) => r.tag)];
+}
+function setTagsDirty(on) { tagsDirty = on; $("#discardTags").hidden = !on; }
+function tagsChanged() { setTagsDirty(true); say($("#tagMsg"), "Not saved yet."); }
 $("#tagList").addEventListener("input", tagsChanged);
 $("#addTag").addEventListener("click", () => {
   if (!routes().length) return say($("#tagMsg"), "No route takes conversations yet. Add one in the config file first.", "err");
@@ -1571,21 +1752,34 @@ $("#addTag").addEventListener("click", () => {
   $("#tagList .tagrow:last-child .phr").focus();
   tagsChanged();
 });
+$("#discardTags").addEventListener("click", () => {
+  setTagsDirty(false);
+  say($("#tagMsg"), "");
+  renderConfig();
+  $("#addTag").focus();   // the button that was tapped is gone
+  rereadConfig();
+});
 $("#saveTags").addEventListener("click", () => {
-  const tags = readTags();
-  if (tags.some((t) => !t.phrases.length)) return say($("#tagMsg"), "Every tag needs at least one phrase. Fill it in, or remove the row.", "err");
-  if (same(tags, config.rules.tags)) { tagsDirty = false; return say($("#tagMsg"), "Nothing to save: the tags are as they were."); }
-  save({ rules: { tags } }, $("#tagMsg"), "tags");
+  const rows = readTagRows(), msg = $("#tagMsg");
+  if (rows.some((r) => !r.tag.phrases.length)) return say(msg, "Every tag needs at least one phrase. Fill it in, or remove the row.", "err");
+  if (same(mergeTags(tagsBase, rows, tagsBase), tagsBase)) { setTagsDirty(false); renderConfig(); return say(msg, "Nothing to save: the tags are as they were."); }
+  save((cfg) => ({ rules: { tags: mergeTags(tagsBase, rows, cfg.rules.tags ?? []) } }), msg, "tags");
 });
 
 // ---- settings: only what changed is sent
-$("#settingsForm").addEventListener("input", () => { settingsDirty = true; say($("#setMsg"), "Not saved yet."); });
+$("#settingsForm").addEventListener("input", (e) => {
+  settingsDirty = true; say($("#setMsg"), "Not saved yet.");
+  if (e.target.name === "maxAttempts" || e.target.name === "backoffSeconds") renderRetryWords();
+});
 $("#settingsForm").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const f = ev.currentTarget, msg = $("#setMsg"), r = config.rules, patch = {}, rules = {}, bee = {};
+  const f = ev.currentTarget, msg = $("#setMsg"), r = config.rules, patch = {}, rules = {}, bee = {}, delivery = {};
   const num = (el) => (el.value.trim() === "" ? NaN : Number(el.value));
-  const numbers = { minWords: num(f.minWords), tagWindowWords: num(f.tagWindowWords), finalizeGraceSeconds: num(f.finalizeGraceSeconds), pollSeconds: num(f.pollSeconds) };
+  const numbers = { minWords: num(f.minWords), tagWindowWords: num(f.tagWindowWords), finalizeGraceSeconds: num(f.finalizeGraceSeconds), pollSeconds: num(f.pollSeconds),
+    afterMinutes: num(f.afterMinutes), maxAttempts: num(f.maxAttempts) };
   if (Object.values(numbers).some((n) => !Number.isFinite(n))) return say(msg, "Fill in every number, then save again.", "err");
+  const waits = readWaits(f.backoffSeconds.value);
+  if (!waits) return say(msg, "The waits are seconds with commas between, each 1 or more, like 60, 120, 300, 900. Fix them, then save again.", "err");
   if (f.about.value.trim() !== (config.about ?? "")) patch.about = f.about.value.trim();
   if (!$("#fallbackField").hidden && (f.fallback.value || null) !== (r.fallback ?? null)) rules.fallback = f.fallback.value || null;
   if (numbers.minWords !== r.minWords) rules.minWords = numbers.minWords;
@@ -1593,10 +1787,16 @@ $("#settingsForm").addEventListener("submit", (ev) => {
   if (!$("#modelField").hidden && f.model.value !== (r.classifier?.model || "sonnet")) rules.classifier = { model: f.model.value };
   if (numbers.finalizeGraceSeconds !== config.bee.finalizeGraceSeconds) bee.finalizeGraceSeconds = numbers.finalizeGraceSeconds;
   if (numbers.pollSeconds !== config.bee.pollSeconds) bee.pollSeconds = numbers.pollSeconds;
+  if (numbers.maxAttempts !== config.delivery.maxAttempts) delivery.maxAttempts = numbers.maxAttempts;
+  if (!same(waits, config.delivery.backoffSeconds)) delivery.backoffSeconds = waits;
+  if (!$("#alertField").hidden && numbers.afterMinutes !== config.alerts.afterMinutes) patch.alerts = { afterMinutes: numbers.afterMinutes };
   if (Object.keys(rules).length) patch.rules = rules;
   if (Object.keys(bee).length) patch.bee = bee;
+  if (Object.keys(delivery).length) patch.delivery = delivery;
   if (!Object.keys(patch).length) { settingsDirty = false; return say(msg, "Nothing to save: the settings are as they were."); }
-  save(patch, msg);
+  // Only what was changed on this page is sent, whatever the settings are by now: a setting
+  // changed somewhere else in the meantime and not touched here is left as it is.
+  save(() => patch, msg, "settings");
 });
 
 // ---- destinations
@@ -1643,7 +1843,12 @@ async function boot() {
   await refresh();
   renderConfig();
   navigate();
-  setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+  setInterval(() => {
+    if (document.hidden) return;
+    refresh();
+    // While the page says the file was edited by hand, it keeps asking, so that goes once the router has read the file.
+    if (config?.fileChanged && (view === "rules" || view === "settings")) rereadConfig();
+  }, 3000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); rereadConfig(); } });
 }
 navigate();
