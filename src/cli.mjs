@@ -32,6 +32,8 @@ Usage: bee-router [command] [options]
                        in place of a file; --deliver sends it; --to <destination> only there
   send <id>            send one Bee conversation now, once. --route and --kind say where
                        (otherwise the rules decide); --to sends it to one destination only
+  delete <key>         delete routed copies of an item. --dry-run previews; --to limits to one
+                       destination; --from-bee also deletes todos and facts in Bee
   status               what is waiting, what failed or is wrong, the latest deliveries
   config-key           print a private 30-minute key for Settings → Config\n  mcp                  serve config tools on stdio. --allow-write also lets agents apply proposals\n  alert-test           send a test alert and close it again
   service install      run it in the background and at every login
@@ -55,7 +57,7 @@ The README has the config reference and recipes for n8n, Zapier, Make, Google Dr
 const STOP_WAIT_MS = 10_000;
 
 const VALUE_FLAGS = new Set(["config", "to", "route", "kind", "name", "node", "example"]);
-const BOOL_FLAGS = new Set(["allow-write", "backfill", "no-console", "json", "full", "quiet", "deliver", "sample", "force", "list", "no-start", "help", "version"]);
+const BOOL_FLAGS = new Set(["allow-write", "backfill", "no-console", "json", "full", "quiet", "deliver", "sample", "force", "list", "no-start", "dry-run", "from-bee", "help", "version"]);
 
 export function parseArgs(argv) {
   const flags = {}, rest = [];
@@ -407,6 +409,57 @@ export async function main(argv, { out = (s = "") => process.stdout.write(`${s}\
             : `✗ ${r.destination}: ${r.error}`);
         }
         return results.some((r) => !r.delivered) ? 1 : 0;
+      }
+
+      // ------------------------------------------------------------ delete
+      case "delete": {
+        if (!rest[1]) throw new UsageError("Name the item to delete, e.g. bee-router delete conversation-123 (or 123)");
+        const loaded = load({ warnings: false });
+        // If a router with its console is running on this config, go through it so in-memory state stays in sync.
+        let viaConsole = null;
+        try { viaConsole = accessFor(loaded, "owner"); } catch {}
+        const callRunning = async (endpoint, payload) => {
+          const host = viaConsole.host.includes(":") ? `[${viaConsole.host}]` : viaConsole.host;
+          const res = await fetch(`http://${host}:${viaConsole.port}${endpoint}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Bee-Console": "1", "X-Worker-Bee-Key": viaConsole.token },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+          return data;
+        };
+        const router = viaConsole ? null : createRouter(loaded, { echo: false });
+        if (flags["dry-run"]) {
+          const plan = viaConsole
+            ? await callRunning("/api/delete/preview", { key: rest[1] })
+            : router.planDelete(rest[1]);
+          if (flags.json) { json(plan); return 0; }
+          out(`${plan.key}${plan.title ? ` · ${plan.title}` : ""}`);
+          for (const d of plan.destinations) {
+            if (flags.to && d.destination !== flags.to) continue;
+            const verb = d.action === "delete" ? "would delete"
+              : d.action === "cancel" ? "would cancel"
+                : d.action === "already_deleted" ? "already deleted"
+                  : d.action === "unavailable" ? "not ready"
+                    : "manual";
+            out(`  ${d.destination}: ${verb} (${d.detail})`);
+          }
+          if (flags["from-bee"]) out(`  Bee: ${plan.bee.supported ? plan.bee.detail : plan.bee.detail}`);
+          out("Nothing was deleted. Run without --dry-run to delete.");
+          return 0;
+        }
+        const res = viaConsole
+          ? await callRunning("/api/delete", { key: rest[1], fromBee: Boolean(flags["from-bee"]), only: flags.to ?? null })
+          : await router.deleteItem(rest[1], { fromBee: Boolean(flags["from-bee"]), only: flags.to ?? null });
+        if (flags.json) { json(res); return res.results.some((r) => r.status === "failed") || res.bee?.deleted === false ? 1 : 0; }
+        out(`${res.key}${res.title ? ` · ${res.title}` : ""}`);
+        for (const r of res.results) {
+          const mark = r.status === "deleted" || r.status === "already_deleted" ? "✓" : r.status === "skipped" ? "–" : "✗";
+          out(`${mark} ${r.destination}: ${r.error ?? r.detail ?? r.status}`);
+        }
+        if (res.bee) out(`${res.bee.deleted ? "✓" : "✗"} Bee: ${res.bee.error ?? res.bee.detail}`);
+        return res.results.some((r) => r.status === "failed") || res.bee?.deleted === false ? 1 : 0;
       }
 
       // ------------------------------------------------------------ status

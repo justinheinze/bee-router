@@ -24,6 +24,13 @@
           "token": "${DRIVE_TOKEN}"
         },
         "detail": "folder"
+      },
+      "delete": {
+        "body": {
+          "delete": true,
+          "token": "${DRIVE_TOKEN}",
+          "id": "{{id}}"
+        }
       }
     },
     "hermes": {

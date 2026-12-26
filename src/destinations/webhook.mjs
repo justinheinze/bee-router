@@ -21,6 +21,7 @@ import { plain } from "../envelope.mjs";
 import { DeliveryError } from "./errors.mjs";
 
 const METHODS = ["POST", "PUT", "PATCH"];
+const DELETE_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
 const isObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);
 const hasPlaceholder = (s) => typeof s === "string" && /\$\{|\{\{/.test(s);
 const isLocal = (host) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1)$/i.test(host) || /\.local$/i.test(host);
@@ -67,8 +68,19 @@ export function validateWebhook(d, where, { needUrl = true } = {}) {
   if (d.maxTranscriptChars != null && !(d.maxTranscriptChars >= 100)) throw new Error(`${where}.maxTranscriptChars: 100 or more`);
   if (d.check != null && !isObject(d.check)) throw new Error(`${where}.check: write it as { "body": { … }, "detail": "field" }`);
   if (d.resolve != null && d.resolve !== true && d.resolve !== false && !isObject(d.resolve)) throw new Error(`${where}.resolve: true, or { "body": … } for what to send when an alert is fixed`);
+  if (d.delete != null) {
+    if (!isObject(d.delete)) throw new Error(`${where}.delete: write it as { "body": { … } } or { "method": "DELETE", "url": "…" }`);
+    if (d.delete.url != null && (typeof d.delete.url !== "string" || !d.delete.url.trim())) throw new Error(`${where}.delete.url: write a web address or \${NAME}`);
+    if (d.delete.method != null && !DELETE_METHODS.includes(String(d.delete.method).toUpperCase())) throw new Error(`${where}.delete.method: ${DELETE_METHODS.join(", ")}`);
+    if (d.delete.headers != null && (!isObject(d.delete.headers) || Object.values(d.delete.headers).some((v) => typeof v !== "string"))) {
+      throw new Error(`${where}.delete.headers: write them as { "Name": "value" }`);
+    }
+    if (d.delete.response != null && (!isObject(d.delete.response) || Object.entries(d.delete.response).some(([k, v]) => !["ok", "error", "link", "result"].includes(k) || typeof v !== "string"))) {
+      throw new Error(`${where}.delete.response: names fields of the answer, like { "ok": "ok", "error": "error", "result": "message" }`);
+    }
+  }
   try {
-    checkTemplate([d.url, d.headers, d.body, d.check, isObject(d.resolve) ? d.resolve : null]);
+    checkTemplate([d.url, d.headers, d.body, d.check, isObject(d.resolve) ? d.resolve : null, isObject(d.delete) ? d.delete : null]);
   } catch (e) { throw new Error(`${where}: ${e.message}`); }
   return warnings;
 }
@@ -81,13 +93,15 @@ export function buildRequest(d, env, ctx, { spec = d } = {}) {
   try { parsed = new URL(url); } catch { throw new DeliveryError(`the address for ${d.name} isn't a web address`); }
   if (!["http:", "https:"].includes(parsed.protocol)) throw new DeliveryError(`the address for ${d.name} has to start with https:// or http://`);
 
-  const template = spec.body !== undefined ? spec.body : d.body;
-  const value = template === undefined ? plain(env) : render(template, env, opts);
+  const method = String(spec.method ?? d.method ?? "POST").toUpperCase();
+  const template = spec.body !== undefined ? spec.body : (method === "DELETE" ? null : d.body);
+  const noBody = method === "DELETE" && spec.body === undefined;
+  const value = noBody ? "" : template === undefined ? plain(env) : render(template, env, opts);
   const isText = typeof value === "string";
-  const body = isText ? value : JSON.stringify(value);
+  const body = noBody ? "" : isText ? value : JSON.stringify(value);
 
   const headers = new Headers({
-    "Content-Type": isText ? "text/plain; charset=utf-8" : "application/json",
+    ...(noBody ? {} : { "Content-Type": isText ? "text/plain; charset=utf-8" : "application/json" }),
     "User-Agent": `bee-router/${ctx.version ?? "dev"}`,
     "Idempotency-Key": headerSafe(env.delivery_id),
     "X-Bee-Router-Event": headerSafe(env.event),
@@ -99,7 +113,7 @@ export function buildRequest(d, env, ctx, { spec = d } = {}) {
     const signed = signatureHeaders({ ...sign, secret: render(sign.secret, {}, opts) }, { body, id: env.delivery_id, nowMs: ctx.nowMs?.() ?? Date.now() });
     for (const [k, v] of Object.entries(signed)) headers.set(k, v);
   }
-  return { method: String(spec.method ?? d.method ?? "POST").toUpperCase(), url, headers, body };
+  return { method, url, headers, body: noBody ? undefined : body };
 }
 
 const cut = (s, n = 200) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -161,6 +175,35 @@ export default {
   validate: (d, where) => validateWebhook(d, where),
   describe: (d, ctx) => `Webhook${hostOf(d, ctx) ? ` · ${hostOf(d, ctx)}` : ""}`,
   options: (d) => ({ transcript: d.transcript, maxTranscriptChars: d.maxTranscriptChars }),
+  canRemove: (d) => Boolean(d.delete),
+
+  async remove(d, delivery, ctx) {
+    if (!d.delete) return { skipped: true, detail: "no delete handler configured" };
+    const env = {
+      event: "bee-router.delete",
+      type: delivery.type,
+      id: delivery.id,
+      key: delivery.key,
+      route: delivery.route ?? null,
+      kind: delivery.kind ?? null,
+      title: delivery.title ?? "",
+      destination: d.name,
+      delivery_id: `delete:${delivery.key}:${d.name}:${ctx.nowMs?.() ?? Date.now()}`,
+      link: delivery.link ?? null,
+      result: delivery.result ?? null,
+      ref: delivery.ref ?? null,
+    };
+    const method = String(d.delete.method ?? d.method ?? "POST").toUpperCase();
+    const spec = {
+      ...d.delete,
+      method,
+      ...(d.delete.body === undefined && method !== "DELETE"
+        ? { body: { event: env.event, type: env.type, id: env.id, key: env.key, link: env.link, ref: env.ref } }
+        : {}),
+    };
+    const out = await send(d, buildRequest(d, env, ctx, { spec }), ctx, { response: d.delete.response ?? d.response });
+    return { removed: true, detail: out.result ?? `answered ${out.status}` };
+  },
 
   async deliver(d, env, ctx) {
     const spec = specFor(d, env);

@@ -15,7 +15,7 @@
 // file. When another destination later reports a result for the same item, a Markdown file gets a
 // "Results" section with it.
 
-import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync, unlinkSync, realpathSync, lstatSync } from "node:fs";
 import { join, resolve, dirname, basename, sep } from "node:path";
 import { render, checkTemplate } from "../template.mjs";
 import { plain } from "../envelope.mjs";
@@ -81,6 +81,30 @@ export default {
 
   describe: (d) => `Files · ${d.dir}`,
   options: (d) => ({ transcript: d.transcript, maxTranscriptChars: d.maxTranscriptChars }),
+  canRemove: () => true,
+
+  async remove(d, delivery, ctx) {
+    if (!delivery?.link) return { removed: false, detail: "no file path recorded" };
+    const opts = { env: ctx.env, secrets: ctx.secrets };
+    const base = resolve(ctx.configDir ?? ".", expandHome(String(render(d.dir, {}, opts))));
+    const path = resolve(delivery.link);
+    const within = (parent, child) => {
+      const p = parent.endsWith(sep) ? parent : parent + sep;
+      return process.platform === "win32" ? child.toLowerCase().startsWith(p.toLowerCase()) : child.startsWith(p);
+    };
+    if (!within(base, path)) throw new DeliveryError(`${d.name}: refuses to delete a file outside ${base}`);
+    if (!existsSync(path)) return { removed: true, detail: "already gone" };
+    const st = lstatSync(path);
+    if (!st.isFile()) throw new DeliveryError(`${d.name}: ${path} isn't a regular file`);
+    const realBase = realpathSync(base);
+    const realParent = realpathSync(dirname(path));
+    if (realParent !== realBase && !within(realBase, realParent)) {
+      throw new DeliveryError(`${d.name}: refuses to delete through a link outside ${base}`);
+    }
+    try { unlinkSync(path); }
+    catch (e) { throw new DeliveryError(`${d.name} couldn't delete ${path}: ${e.message}`); }
+    return { removed: true, detail: `deleted ${basename(path)}` };
+  },
 
   async deliver(d, env, ctx) {
     if (env.type === "alert") throw new DeliveryError(`${d.name} writes files and can't take alerts`);

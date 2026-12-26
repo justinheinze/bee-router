@@ -52,6 +52,7 @@ function build(d, env, ctx, spec = d) {
     BEE_ROUTER_EVENT: env.event ?? "", BEE_ROUTER_TYPE: env.type ?? "", BEE_ROUTER_ID: env.id ?? "",
     BEE_ROUTER_ROUTE: env.route ?? "", BEE_ROUTER_KIND: env.kind ?? "", BEE_ROUTER_TITLE: env.title ?? "",
     BEE_ROUTER_DESTINATION: env.destination ?? d.name ?? "", BEE_ROUTER_DELIVERY_ID: env.delivery_id ?? "",
+    ...(env.link ? { BEE_ROUTER_LINK: String(env.link) } : {}),
     ...(env.type === "alert" ? { BEE_ROUTER_STATUS: env.status ?? "" } : {}),
     ...extra,
   };
@@ -84,7 +85,23 @@ export default {
     if (d.transcript != null && typeof d.transcript !== "boolean") throw new Error(`${where}.transcript: true or false`);
     if (d.maxTranscriptChars != null && !(d.maxTranscriptChars >= 100)) throw new Error(`${where}.maxTranscriptChars: 100 or more`);
     if (d.resolve != null && d.resolve !== true && d.resolve !== false && !isObject(d.resolve)) throw new Error(`${where}.resolve: true, or { "run": […] } for what to run when an alert is fixed`);
-    try { checkTemplate([list, d.stdin, d.env, d.cwd, isObject(d.resolve) ? d.resolve : null]); } catch (e) { throw new Error(`${where}: ${e.message}`); }
+    if (d.delete != null) {
+      if (!isObject(d.delete)) throw new Error(`${where}.delete: write it as { "run": […] }`);
+      const dlist = typeof d.delete.run === "string" ? [d.delete.run] : d.delete.run;
+      if (!Array.isArray(dlist) || !dlist.length || dlist.some((x) => typeof x !== "string") || !dlist[0]) {
+        throw new Error(`${where}.delete.run: the program and its arguments`);
+      }
+      if (d.delete.stdin != null && typeof d.delete.stdin !== "string") throw new Error(`${where}.delete.stdin: one of ${FORMATS.join(", ")}, or a template`);
+      if (typeof d.delete.stdin === "string" && !FORMATS.includes(d.delete.stdin) && !/\{\{/.test(d.delete.stdin)) {
+        throw new Error(`${where}.delete.stdin: "${d.delete.stdin}" isn't one of ${FORMATS.join(", ")}, and has no {{placeholder}} in it`);
+      }
+      const dshell = /(^|\/)(sh|bash|zsh|dash|fish|ksh)$/.test(dlist[0]);
+      const dscript = dshell ? dlist[dlist.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a)) + 1] : null;
+      if (dshell && dscript && /\{\{/.test(dscript)) {
+        throw new Error(`${where}.delete.run: a {{placeholder}} inside a shell script would run words from a conversation as commands. Read the item from standard input or from $BEE_ROUTER_ID and the other variables instead`);
+      }
+    }
+    try { checkTemplate([list, d.stdin, d.env, d.cwd, isObject(d.resolve) ? d.resolve : null, isObject(d.delete) ? d.delete : null]); } catch (e) { throw new Error(`${where}: ${e.message}`); }
     // A shell reads its script as code, so a placeholder there would let spoken words run as commands.
     const shell = /(^|\/)(sh|bash|zsh|dash|fish|ksh)$/.test(list[0]);
     const script = shell ? list[list.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a)) + 1] : null;
@@ -104,6 +121,36 @@ export default {
 
   describe: (d) => `Command · ${String(Array.isArray(d.run) ? d.run[0] : d.run).split("/").at(-1)}`,
   options: (d) => ({ transcript: d.transcript, maxTranscriptChars: d.maxTranscriptChars }),
+  canRemove: (d) => Boolean(d.delete),
+
+  async remove(d, delivery, ctx) {
+    if (!d.delete) return { skipped: true, detail: "no delete handler configured" };
+    const env = {
+      event: "bee-router.delete",
+      type: delivery.type,
+      id: delivery.id,
+      key: delivery.key,
+      route: delivery.route ?? null,
+      kind: delivery.kind ?? null,
+      title: delivery.title ?? "",
+      destination: d.name,
+      delivery_id: `delete:${delivery.key}:${d.name}:${ctx.nowMs?.() ?? Date.now()}`,
+      link: delivery.link ?? null,
+      result: delivery.result ?? null,
+      ref: delivery.ref ?? null,
+    };
+    const b = build(d, env, ctx, { run: d.delete.run, stdin: d.delete.stdin ?? "json" });
+    let out;
+    try {
+      out = await (ctx.run ?? run)(b.cmd, b.args, { input: b.input, env: b.env, cwd: b.cwd, timeoutMs: (d.timeoutSeconds ?? 300) * 1000 });
+    } catch (e) {
+      if (e instanceof ProcessError && e.code === TEMPFAIL) throw new DeliveryError(`${d.name} said to try again later`, { transient: true });
+      if (e instanceof ProcessError && e.notFound) throw new DeliveryError(e.message, { transient: true });
+      throw new DeliveryError(redact(e.message, ctx.secrets));
+    }
+    const lastLine = out.trim().split(/\r?\n/).filter((l) => l.trim()).at(-1)?.trim().slice(0, 200);
+    return { removed: true, detail: lastLine || "exited 0" };
+  },
 
   async deliver(d, env, ctx) {
     const spec = specFor(d, env);

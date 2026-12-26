@@ -75,6 +75,10 @@ if (group === "conversations" && verb === "list") {
   const x = byId(w.todos, arg);
   if (!x) missing("Todo", group);
   out({ todo: x, timezone });
+} else if (group === "todos" && verb === "delete") {
+  const x = byId(w.todos, arg);
+  if (!x) missing("Todo", group);
+  out({ deleted: true, id: x.id });
 } else if (group === "journals" && verb === "get") {
   const x = byId(w.journals, arg);
   if (!x) missing("Journal", group);
@@ -89,6 +93,10 @@ if (group === "conversations" && verb === "list") {
   const x = byId(w.facts, arg);
   if (!x) missing("Fact", group);
   out({ ...x, timezone });
+} else if (group === "facts" && verb === "delete") {
+  const x = byId(w.facts, arg);
+  if (!x) missing("Fact", group);
+  out({ deleted: true, id: x.id });
 } else if (group === "locations" && verb === "clusters") {
   out({ clusters: w.clusters ?? [] });
 } else if (group === "me") {

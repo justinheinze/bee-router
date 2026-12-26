@@ -216,6 +216,7 @@ An HTTP request per item. With nothing but a `url`, the whole [payload](#the-pay
 | `check` | What `bee-router check` sends to see that it answers. Without it a webhook is never contacted by a check, since a plain request would set your workflow off |
 | `timeoutSeconds` | How long to wait for an answer. Default 90 |
 | `resolve` | For an alert destination: `true` to send again when the problem is fixed, or `{ "body": ..., "headers": ... }` for a different request |
+| `delete` | Optional request to send when deleting a routed item (`url`, `method`, `headers`, `body`, `sign`, `response`). `{{link}}` and `{{ref}}` hold what delivery returned |
 
 Every request carries `Idempotency-Key` and `X-Bee-Router-Delivery` (the same value on every
 retry of one delivery), `X-Bee-Router-Event` (`bee.conversation`, `bee.todo`, ...) and
@@ -247,6 +248,7 @@ Runs a program per item: a command-line agent, a script of yours, anything that 
 | `timeoutSeconds` | Default 300 |
 | `result` | `false` to not show the program's last line of output in the console |
 | `resolve` | For an alert destination: `true`, or `{ "run": [...] }` for what to run when the problem is fixed |
+| `delete` | Optional `{ "run": [...], "stdin": ... }` to run when deleting a routed item (`$BEE_ROUTER_LINK`, `{{link}}`, `{{ref}}`) |
 
 The program is started directly, never through a shell, so words from a conversation can't run
 as a command. For the same reason a `{{placeholder}}` inside `sh -c "..."` is refused: read the
@@ -306,6 +308,7 @@ MCP over standard input and output.
 | `call` | The tool and its arguments, as a template |
 | `response` | Names fields of the tool's answer to show as `link` and `result` |
 | `resolve` | For an alert destination: the tool to call when the problem is fixed. `{{opened}}` is what `call` answered, so it can name the task the first call made |
+| `delete` | Optional tool to call when deleting a routed item (`{{id}}`, `{{link}}`, `{{ref}}`) |
 | `timeoutSeconds` | Default 60 |
 
 `bee-router check` starts the server and confirms it has the tools you named.
@@ -723,6 +726,7 @@ bee-router check            is everything set up? --json
 bee-router dry-run [n]      where the latest n conversations would go (5). Sends nothing
 bee-router test <file>      what one saved item would send. --sample [type], --deliver, --to, --route, --kind, --full, --json
 bee-router send <id>        send one Bee conversation now, once. --route, --kind, --to
+bee-router delete <key>     delete routed copies of an item. --dry-run, --to, --from-bee, --json
 bee-router status           what is waiting, what failed or is wrong, the latest deliveries. --json
 bee-router config-key       print a temporary key for the JSON editor
 bee-router mcp              serve configuration tools on stdio. --allow-write enables direct saves

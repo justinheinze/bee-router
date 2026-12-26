@@ -133,6 +133,7 @@ export default {
     };
     tool(d.call, "call");
     if (d.resolve != null) tool(d.resolve, "resolve");
+    if (d.delete != null) tool(d.delete, "delete");
     if (d.env != null && (!isObject(d.env) || Object.values(d.env).some((v) => typeof v !== "string"))) throw new Error(`${where}.env: write it as { "NAME": "value" }`);
     if (d.response != null && (!isObject(d.response) || Object.entries(d.response).some(([k, v]) => !["link", "result"].includes(k) || typeof v !== "string"))) {
       throw new Error(`${where}.response: names fields of the tool's answer, like { "link": "url", "result": "identifier" }`);
@@ -140,7 +141,7 @@ export default {
     if (d.timeoutSeconds != null && !(d.timeoutSeconds >= 1 && d.timeoutSeconds <= 900)) throw new Error(`${where}.timeoutSeconds: 1 to 900`);
     if (d.transcript != null && typeof d.transcript !== "boolean") throw new Error(`${where}.transcript: true or false`);
     if (d.maxTranscriptChars != null && !(d.maxTranscriptChars >= 100)) throw new Error(`${where}.maxTranscriptChars: 100 or more`);
-    try { checkTemplate([d.call, d.resolve, d.env]); } catch (e) { throw new Error(`${where}: ${e.message}`); }
+    try { checkTemplate([d.call, d.resolve, d.delete, d.env]); } catch (e) { throw new Error(`${where}: ${e.message}`); }
     return [];
   },
 
@@ -151,6 +152,29 @@ export default {
 
   describe: (d) => `MCP tool · ${d.call?.tool ?? "?"}`,
   options: (d) => ({ transcript: d.transcript, maxTranscriptChars: d.maxTranscriptChars }),
+  canRemove: (d) => Boolean(d.delete),
+
+  async remove(d, delivery, ctx) {
+    if (!d.delete) return { skipped: true, detail: "no delete handler configured" };
+    const env = {
+      event: "bee-router.delete",
+      type: delivery.type,
+      id: delivery.id,
+      key: delivery.key,
+      route: delivery.route ?? null,
+      kind: delivery.kind ?? null,
+      title: delivery.title ?? "",
+      destination: d.name,
+      delivery_id: `delete:${delivery.key}:${d.name}:${ctx.nowMs?.() ?? Date.now()}`,
+      link: delivery.link ?? null,
+      result: delivery.result ?? null,
+      ref: delivery.ref ?? null,
+    };
+    const args = render(d.delete.arguments ?? {}, env, { env: ctx.env, secrets: ctx.secrets });
+    const out = await withClient(d, ctx, (c) => c.call(d.delete.tool, args, (d.timeoutSeconds ?? 60) * 1000));
+    const result = typeof out === "string" && out.trim() ? out.trim().split(/\r?\n/).at(-1).slice(0, 200) : null;
+    return { removed: true, detail: result ?? `called ${d.delete.tool}` };
+  },
 
   async deliver(d, env, ctx) {
     const spec = specFor(d, env);
@@ -178,9 +202,10 @@ export default {
   async check(d, ctx) {
     const tools = await withClient(d, ctx, (c) => c.tools());
     const names = tools.map((t) => t.name);
-    for (const t of [d.call?.tool, d.resolve?.tool].filter(Boolean)) {
+    const wanted = [d.call?.tool, d.resolve?.tool, d.delete?.tool].filter(Boolean);
+    for (const t of wanted) {
       if (!names.includes(t)) throw new DeliveryError(`${d.name}: the server has no tool "${t}" (it has ${names.slice(0, 12).join(", ") || "none"})`);
     }
-    return { detail: `answers, and has ${[d.call?.tool, d.resolve?.tool].filter(Boolean).join(" and ")}` };
+    return { detail: `answers, and has ${wanted.join(" and ")}` };
   },
 };

@@ -213,6 +213,18 @@
   .sendto > span { font-size: 13px; color: var(--muted); margin-right: 2px; }
   .sendto .as { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; color: var(--muted); }
   .sendto .as select { width: auto; max-width: 220px; background-color: var(--panel); }
+  .delbox { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .delbox.open { background: color-mix(in srgb, var(--bad) 6%, var(--panel)); border: 1px solid color-mix(in srgb, var(--bad) 26%, var(--line)); border-radius: var(--r-sm); padding: 12px 14px; }
+  .delbox h3 { font-size: 14px; font-weight: 650; margin-bottom: 6px; }
+  .delbox ul { margin: 6px 0 10px; padding-left: 18px; font-size: 13px; color: var(--muted); }
+  .delbox li { margin: 3px 0; overflow-wrap: anywhere; }
+  .delbox li b { color: var(--text); }
+  .delchk { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 8px 0; cursor: pointer; }
+  .delchk input { width: auto; min-height: 0; margin: 0; }
+  .del-a { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 38%, var(--line)); }
+  button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+  button.link.danger { border-color: transparent; }
 
   .empty { padding: 34px 20px; text-align: center; color: var(--muted); }
   .empty b { display: block; color: var(--text); font-weight: 650; margin-bottom: 4px; }
@@ -990,6 +1002,10 @@ document.addEventListener("change", (e) => {
     try { localStorage.setItem("bee.ovFor", ovFor); } catch {}
   }
   if (e.target.dataset.kindFor) sendKind.set(e.target.dataset.kindFor, e.target.value);
+  if (e.target.dataset.delBee) {
+    const st = deletePlans.get(e.target.dataset.delBee);
+    if (st) st.fromBee = e.target.checked;
+  }
 });
 
 // ---- deliveries: one line for each destination an item went to
@@ -1002,8 +1018,8 @@ const notSetUp = (d, w) => !gone(d.destination) && (w ? w.ready === false : dest
 /** An agent's run that didn't finish. The router stops counting it as a problem once its destination has left the config, and so does the page. */
 const runBad = (d) => d.status === "delivered" && d.follow in RUN_BAD && !gone(d.destination);
 
-/** Still owed: neither delivered nor given up on. */
-const owed = (d) => d.status !== "delivered" && d.status !== "dismissed";
+/** Still owed: neither delivered, deleted, nor given up on. */
+const owed = (d) => d.status !== "delivered" && d.status !== "dismissed" && d.status !== "deleted";
 /** A delivery that failed for good: the two-tap button that dismisses it, by the router's name for the problem. */
 const failedKey = (key, destination) => `dismiss|failed:${key}:${destination}`;
 const GIVE_UP = "Give up on this delivery and close its alert. It isn’t sent.";
@@ -1011,6 +1027,7 @@ const GIVE_UP = "Give up on this delivery and close its alert. It isn’t sent."
 /** How one delivery stands: [tone, icon, words]. */
 function deliveryState(d, w) {
   if (d.status === "failed") return ["bad", "alert", errorText(d) || "Couldn’t be delivered"];
+  if (d.status === "deleted") return ["quiet", "result", d.detail || "Deleted"];
   // Given up on from here, or its file deleted by hand: what went wrong stays on the line, but it is no longer a problem.
   if (d.status === "dismissed") return ["quiet", "result", `${errorText(d) || "Couldn’t be delivered"} · dismissed`];
   if (d.status !== "delivered") {
@@ -1035,7 +1052,7 @@ function deliveryState(d, w) {
 function deliveriesHtml(x, wmap, recap = false) {
   return x.deliveries.map((d) => {
     const [tone, icon, words] = deliveryState(d, wmap.get(`${d.destination}/${x.key}`));
-    const link = linkHtml(d.link);
+    const link = d.status === "deleted" ? "" : linkHtml(d.link);
     if (recap && icon === "check" && !link) return "";
     return `<div class="item-result ${tone}">${ic(icon)}<span><b>${esc(d.destination)}</b> ${esc(words)}${link ? ` · ${link}` : ""}</span></div>`;
   }).join("");
@@ -1066,6 +1083,7 @@ function statusOf(x, wmap) {
   const run = x.deliveries.find(runBad);
   if (run) return ["bad", RUN_BAD[run.follow]];
   if (x.status === "skipped") return ["muted", "Skipped"];
+  if (x.status === "deleted") return ["muted", "Deleted"];
   if (x.status === "dismissed") return ["muted", "Not delivered"];
   if (x.status === "waiting") {
     const open = x.deliveries.filter(owed).map((d) => [d, wmap.get(`${d.destination}/${x.key}`)]);
@@ -1092,9 +1110,10 @@ function wentHtml(x, wmap) {
   return `<div class="went">${x.deliveries.map((d) => {
     const w = wmap.get(`${d.destination}/${x.key}`);
     const state = d.status === "delivered" ? `delivered ${stamp(d.at)}`
-      : d.status === "failed" || d.status === "dismissed" ? `gave up${d.at ? ` ${stamp(d.at)}` : ""}${d.status === "dismissed" ? ", dismissed" : ""}`
-        : `waiting${w?.queuedAt ? ` since ${stamp(w.queuedAt)}` : ""}`;
-    const file = d.link && !isWeb(d.link) ? d.link : "";   // a path on the router's machine, not something to open from here
+      : d.status === "deleted" ? "deleted"
+        : d.status === "failed" || d.status === "dismissed" ? `gave up${d.at ? ` ${stamp(d.at)}` : ""}${d.status === "dismissed" ? ", dismissed" : ""}`
+          : `waiting${w?.queuedAt ? ` since ${stamp(w.queuedAt)}` : ""}`;
+    const file = d.status !== "deleted" && d.link && !isWeb(d.link) ? d.link : "";   // a path on the router's machine, not something to open from here
     const detail = file && String(d.detail ?? "").includes(file.split(/[\\/]/).pop()) ? "" : d.detail;
     const bits = [d.label && d.label !== d.destination ? d.label : "", state, d.attempts ? `tried ${plural(d.attempts, "time")}` : "", detail, file];
     return `<p><b>${esc(d.destination)}</b>${esc(bits.filter(Boolean).join(" · "))}</p>`;
@@ -1181,6 +1200,45 @@ function factsOf(x, p) {
   return [`${typeLabel(x.type)} ${x.id}`, x.at ? `taken in ${stamp(x.at)}` : "", ...more, got?.source === "state" ? "Bee doesn’t have it any more" : from];
 }
 
+const deletePlans = new Map();
+
+function deleteHtml(x) {
+  const key = esc(x.key);
+  if (!tailscaleOwner && !editorToken) {
+    return `<div class="delbox"><a class="link" href="#settings/config">Unlock in Settings → Config to delete routed notes</a></div>`;
+  }
+  const st = deletePlans.get(x.key);
+  if (!st) {
+    return `<div class="delbox"><button type="button" class="link danger" data-act="del-preview" data-key="${key}" data-fk="delp:${key}">Delete routed notes…</button></div>`;
+  }
+  if (st.loading) return `<div class="delbox open"><p class="facts">Checking what can be deleted…</p></div>`;
+  if (st.error) {
+    return `<div class="delbox open"><p class="msg err">${esc(st.error)}</p><div class="del-a"><button type="button" class="link" data-act="del-cancel" data-key="${key}" data-fk="delx:${key}">Close</button></div></div>`;
+  }
+  const p = st.plan;
+  const rows = p.destinations.map((d) => {
+    const text = d.action === "delete" ? `will delete (${d.detail})`
+      : d.action === "cancel" ? `will cancel (${d.detail})`
+        : d.action === "already_deleted" ? `already deleted (${d.detail})`
+          : d.action === "unavailable" ? `not set up (${d.detail})`
+            : `manual cleanup (${d.detail})`;
+    return `<li><b>${esc(d.destination)}</b> · ${esc(text)}</li>`;
+  }).join("");
+  const beeLine = p.bee.supported && !p.bee.deleted
+    ? `<label class="delchk"><input type="checkbox" data-del-bee="${key}" ${st.fromBee ? "checked" : ""}>Also delete from Bee</label>`
+    : `<p class="facts">${esc(p.bee.deleted ? "Already deleted from Bee." : p.bee.detail)}</p>`;
+  const working = busy.has(`del:${x.key}`);
+  return `<div class="delbox open">
+    <h3>Delete routed notes</h3>
+    ${rows ? `<ul>${rows}</ul>` : `<p class="facts">No routed destinations to clean up; this marks the item deleted so it won’t be routed again.</p>`}
+    ${beeLine}
+    <div class="del-a">
+      <button type="button" class="danger" data-act="del-confirm" data-key="${key}" data-fk="delc:${key}" ${working ? "disabled" : ""}>${working ? "Deleting…" : "Delete now"}</button>
+      <button type="button" class="link" data-act="del-cancel" data-key="${key}" data-fk="delx:${key}" ${working ? "disabled" : ""}>Cancel</button>
+    </div>
+  </div>`;
+}
+
 function drawerHtml(x, wmap) {
   const key = esc(x.key), known = Boolean(own(TYPES, x.type)), p = known ? previews.get(x.key) : null;
   let body = "";
@@ -1189,7 +1247,7 @@ function drawerHtml(x, wmap) {
     body = `<p class="msg err">Couldn’t get it from Bee. ${esc(p.error)}</p>
       <button type="button" class="link toggle" data-act="again" data-key="${key}" data-fk="again:${key}">Try again</button>`;
   } else if (p) body = previewHtml(x, p);
-  return `<div class="drawer"><p class="facts">${factsOf(x, p).filter(Boolean).map(esc).join(" · ")}</p>${body}${wentHtml(x, wmap)}${sendHtml(x, wmap)}</div>`;
+  return `<div class="drawer"><p class="facts">${factsOf(x, p).filter(Boolean).map(esc).join(" · ")}</p>${body}${wentHtml(x, wmap)}${sendHtml(x, wmap)}${deleteHtml(x)}</div>`;
 }
 
 function renderFeed() {
@@ -1396,6 +1454,43 @@ document.addEventListener("click", async (e) => {
   if (act === "again") return itemByKey(el.dataset.key) ? loadPreview(el.dataset.key, true) : null;
   if (act === "filter") { filter = el.dataset.filter; return last ? renderFeed() : null; }
   if (act === "clear-filters") { filter = "all"; query = ""; $("#searchBox").value = ""; return renderFeed(); }
+  if (act === "del-preview") {
+    const key = el.dataset.key;
+    deletePlans.set(key, { loading: true, fromBee: false });
+    renderFeed();
+    try {
+      const plan = await api("POST", "/api/delete/preview", { key }, editorToken);
+      deletePlans.set(key, { loading: false, plan, fromBee: false });
+    } catch (err) {
+      if (err.status === 401) lockEditor(true);
+      deletePlans.set(key, { loading: false, error: err.message });
+    }
+    return renderFeed();
+  }
+  if (act === "del-cancel") { deletePlans.delete(el.dataset.key); return renderFeed(); }
+  if (act === "del-confirm") {
+    const key = el.dataset.key, st = deletePlans.get(key), id = `del:${key}`;
+    busy.add(id); renderFeed();
+    try {
+      const res = await api("POST", "/api/delete", { key, fromBee: Boolean(st?.fromBee) }, editorToken);
+      deletePlans.delete(key);
+      const del = res.results.filter((r) => r.status === "deleted").length;
+      const fail = res.results.filter((r) => r.status === "failed");
+      const manual = res.results.filter((r) => r.status === "skipped").map((r) => r.destination);
+      const bits = [];
+      if (del) bits.push(`Deleted ${plural(del, "routed copy", "routed copies")}`);
+      else bits.push("Marked deleted");
+      if (manual.length) bits.push(`${manual.join(", ")} left for manual cleanup`);
+      if (fail.length) bits.push(`${fail.map((f) => `${f.destination}: ${f.error}`).join("; ")}`);
+      if (res.bee) bits.push(res.bee.deleted ? "deleted from Bee" : `Bee: ${res.bee.error}`);
+      toast(`${bits.join(". ")}.`);
+    } catch (err) {
+      if (err.status === 401) lockEditor(true);
+      toast(`Couldn’t delete it. ${err.message}`);
+    }
+    busy.delete(id);
+    return refresh();
+  }
   if (act === "retry") {
     const id = `retry:${el.dataset.dest}|${el.dataset.key}`;
     busy.add(id); renderNeeds(); renderFeed();
@@ -1950,11 +2045,13 @@ function lockEditor(denied = false) {
   clearTimeout(editorTimer);
   editorToken = editorText.value = $("#editorKey").value = "";
   editorState = null;
+  deletePlans.clear();
   resetReview();
   $("#unlockEditor").hidden = tailscaleOwner;
   $("#openEditor").hidden = !tailscaleOwner;
   $("#lockEditor").hidden = $("#editorBody").hidden = true;
   say(editorMsg, "");
+  if (last) renderFeed();
 }
 function displayConfig(data) {
   editorState = data;
@@ -1966,6 +2063,7 @@ function displayConfig(data) {
   $("#lockEditor").hidden = $("#editorBody").hidden = false;
   $("#restoreEditor").hidden = !data.hasBackup;
   $("#agentDraft").hidden = !data.proposal;
+  if (last) renderFeed();
 }
 function showReview(data, heading) {
   resetReview();

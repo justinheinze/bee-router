@@ -312,6 +312,28 @@
             }
           ]
         },
+        "delete": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What to send when deleting a routed item from this destination.",
+          "properties": {
+            "url": { "type": "string" },
+            "method": { "enum": ["POST", "PUT", "PATCH", "DELETE"] },
+            "headers": { "$ref": "#/definitions/strings" },
+            "body": {},
+            "sign": { "$ref": "#/definitions/sign" },
+            "response": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ok": { "type": "string" },
+                "error": { "type": "string" },
+                "link": { "type": "string" },
+                "result": { "type": "string" }
+              }
+            }
+          }
+        },
         "timeoutSeconds": { "type": "number", "minimum": 1, "maximum": 900, "default": 90 },
         "transcript": { "$ref": "#/definitions/transcript" },
         "maxTranscriptChars": { "$ref": "#/definitions/maxTranscriptChars" }
@@ -339,6 +361,13 @@
               "properties": { "run": { "$ref": "#/definitions/program" }, "stdin": { "type": "string" } }
             }
           ]
+        },
+        "delete": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["run"],
+          "description": "What to run when deleting a routed item from this destination.",
+          "properties": { "run": { "$ref": "#/definitions/program" }, "stdin": { "type": "string" } }
         },
         "transcript": { "$ref": "#/definitions/transcript" },
         "maxTranscriptChars": { "$ref": "#/definitions/maxTranscriptChars" }
@@ -387,6 +416,7 @@
           "properties": { "link": { "type": "string" }, "result": { "type": "string" } }
         },
         "resolve": { "$ref": "#/definitions/tool", "description": "For alerts: the tool to call when the problem is fixed. {{opened}} is what `call` answered." },
+        "delete": { "$ref": "#/definitions/tool", "description": "The tool to call when deleting a routed item from this destination." },
         "timeoutSeconds": { "type": "number", "minimum": 1, "maximum": 900, "default": 60 },
         "transcript": { "$ref": "#/definitions/transcript" },
         "maxTranscriptChars": { "$ref": "#/definitions/maxTranscriptChars" }

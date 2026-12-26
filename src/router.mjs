@@ -381,9 +381,14 @@ export function createRouter(loaded, {
     const rec = state.items[key];
     if (rec && !again) {
       rec.to ??= {};
+      let ref = null;
+      if (out.ref != null) {
+        try { if (JSON.stringify(out.ref).length <= 8192) ref = out.ref; } catch {}
+      }
       rec.to[name] = {
         status: "delivered", queuedAt: job.queuedAt, at,
         link: out.link ?? null, result: out.result ?? null, detail: out.detail ?? null,
+        ...(ref != null ? { ref } : {}),
         follow: out.follow ? { status: "pending", ref: null, result: null } : null,
       };
     }
@@ -712,6 +717,159 @@ export function createRouter(loaded, {
     saveState();
     log(`#${id} → ${route} (${decision.why})`);
     drain();
+  }
+
+  function resolveItemKey(input) {
+    const raw = String(input ?? "").trim();
+    if (raw && state.items[raw]) return raw;
+    if (/^\d+$/.test(raw) && state.items[`conversation-${raw}`]) return `conversation-${raw}`;
+    throw new Error(`Item "${raw || input}" isn't in the router's history`);
+  }
+
+  /** What deleting an item would touch: routed copies, queued/failed jobs, and whether Bee CLI can delete it. */
+  function planDelete(input) {
+    const key = resolveItemKey(input);
+    const rec = state.items[key];
+    const type = rec.type ?? parseKey(key).type;
+    const id = rec.id ?? parseKey(key).id;
+    const names = new Set(Object.keys(rec.to ?? {}));
+    for (const dir of [paths.queue, paths.failed]) {
+      for (const n of list(dir)) if (existsSync(join(dir, n, `${key}.json`))) names.add(n);
+    }
+    const destinations = [...names].map((name) => {
+      const inQueue = existsSync(join(paths.queue, name, `${key}.json`));
+      const inFailed = existsSync(join(paths.failed, name, `${key}.json`));
+      const d = rec.to?.[name] ?? null;
+      const dest = cfg.destinations[name] ?? null;
+      const adapter = dest ? adapterFor(dest.type) : null;
+      if (d?.status === "delivered") {
+        if (!dest || !adapter) return { destination: name, type: null, action: "manual", detail: "destination was removed from the config", link: d.link ?? null };
+        if (!adapter.canRemove?.(dest)) return { destination: name, type: dest.type, action: "manual", detail: "no delete handler configured", link: d.link ?? null };
+        if (dest.type === "file" && !d.link) return { destination: name, type: dest.type, action: "manual", detail: "no file path recorded", link: null };
+        const r = readiness(named(name), ctx());
+        if (!r.ready) return { destination: name, type: dest.type, action: "unavailable", detail: r.detail, link: d.link ?? null };
+        return {
+          destination: name, type: dest.type, action: "delete",
+          detail: dest.type === "file" ? d.link : adapter.describe(named(name), ctx()),
+          link: d.link ?? null,
+        };
+      }
+      if (inQueue || inFailed || d?.status === "waiting" || d?.status === "failed") {
+        return { destination: name, type: dest?.type ?? null, action: "cancel", detail: inFailed ? "remove failed item" : "cancel queued delivery", link: d?.link ?? null };
+      }
+      if (d?.status === "deleted") {
+        return { destination: name, type: dest?.type ?? null, action: "already_deleted", detail: d.detail ?? "already deleted", link: null };
+      }
+      return { destination: name, type: dest?.type ?? null, action: "none", detail: d?.status ?? "nothing routed", link: d?.link ?? null };
+    });
+    const beeDel = TYPES[type]?.delete ?? null;
+    return {
+      key, type, id, title: rec.title ?? "", route: rec.route ?? null,
+      deletedAt: rec.deletedAt ?? null,
+      destinations,
+      bee: {
+        supported: Boolean(beeDel),
+        deleted: Boolean(rec.beeDeletedAt),
+        detail: beeDel
+          ? `Runs \`bee ${beeDel.join(" ")} ${id}\``
+          : "Bee's CLI only deletes todos and facts; delete recordings in the Bee app.",
+      },
+    };
+  }
+
+  /**
+   * Deletes routed copies of an item (and cancels any queued/failed copies). Keeps a tombstone in
+   * state.json so polling Bee won't re-deliver it. With fromBee: true, also deletes todos/facts in Bee.
+   */
+  async function deleteItem(input, { fromBee = false, only = null } = {}) {
+    const p = planDelete(input);
+    const rec = state.items[p.key];
+    if (only && !p.destinations.some((d) => d.destination === only)) {
+      throw new Error(`${only} has nothing recorded for ${p.key}`);
+    }
+    const at = new Date(now()).toISOString();
+    const results = [];
+    for (const entry of p.destinations) {
+      const name = entry.destination;
+      if (only && name !== only) continue;
+      for (const dir of [paths.queue, paths.failed]) {
+        const f = join(dir, name, `${p.key}.json`);
+        if (existsSync(f)) try { unlinkSync(f); } catch {}
+      }
+      delete state.attempts[`${name}/${p.key}`];
+      delete state.retryAfter[`${name}/${p.key}`];
+      clearProblem(`failed:${p.key}:${name}`);
+      clearProblem(`run:${p.key}:${name}`);
+
+      if (entry.action === "cancel") {
+        rec.to ??= {};
+        rec.to[name] = { ...(rec.to[name] ?? {}), status: "deleted", deletedAt: at, detail: "cancelled before delivery" };
+        journal({ key: p.key, destination: name, status: "deleted", detail: "cancelled before delivery" });
+        results.push({ destination: name, status: "deleted", detail: "cancelled before delivery" });
+      } else if (entry.action === "delete") {
+        const d = named(name), adapter = adapterFor(d.type), prev = rec.to?.[name] ?? {};
+        try {
+          requireSettings(d, ctx());
+          adapter.ready?.(d, ctx());
+          const out = await adapter.remove(d, {
+            key: p.key, type: p.type, id: p.id, route: rec.route ?? null, kind: rec.kind ?? null,
+            title: rec.title ?? "", link: prev.link ?? null, result: prev.result ?? null, ref: prev.ref ?? null,
+          }, ctx()) ?? {};
+          if (out.removed === false || out.skipped) {
+            results.push({ destination: name, status: "skipped", detail: out.detail ?? "not deleted" });
+          } else {
+            const detail = out.detail ?? "deleted";
+            rec.to[name] = { ...prev, status: "deleted", deletedAt: at, detail };
+            journal({ key: p.key, destination: name, status: "deleted", detail });
+            results.push({ destination: name, status: "deleted", detail });
+          }
+        } catch (e) {
+          const error = redact(e?.message ?? String(e), secrets);
+          journal({ key: p.key, destination: name, status: "delete_failed", error });
+          results.push({ destination: name, status: "failed", error });
+        }
+      } else if (entry.action === "already_deleted") {
+        results.push({ destination: name, status: "already_deleted", detail: entry.detail });
+      } else if (entry.action === "unavailable") {
+        results.push({ destination: name, status: "failed", error: entry.detail });
+      } else {
+        results.push({ destination: name, status: "skipped", detail: entry.detail });
+      }
+    }
+
+    let beeResult = null;
+    if (fromBee) {
+      const beeDel = TYPES[p.type]?.delete ?? null;
+      if (!beeDel) {
+        beeResult = { deleted: false, unsupported: true, error: "Bee's CLI only supports deleting todos and facts" };
+      } else {
+        try {
+          await bee.json(...beeDel, String(p.id));
+          rec.beeDeletedAt = at;
+          beeResult = { deleted: true, detail: `deleted from Bee (${p.type} ${p.id})` };
+        } catch (e) {
+          if (isGone(e)) {
+            rec.beeDeletedAt = at;
+            beeResult = { deleted: true, detail: "already gone in Bee" };
+          } else {
+            beeResult = { deleted: false, error: redact(e?.message ?? String(e), secrets) };
+          }
+        }
+      }
+    }
+
+    const remaining = Object.values(rec.to ?? {});
+    const allDone = !remaining.some((x) => x.status === "waiting" || x.status === "failed");
+    if ((!only && allDone) || (remaining.length > 0 && remaining.every((x) => x.status === "deleted" || x.status === "dismissed"))) {
+      rec.deletedAt = at;
+    }
+    saveState();
+    const okCount = results.filter((r) => r.status === "deleted").length;
+    const skipCount = results.filter((r) => r.status === "skipped").length;
+    const failCount = results.filter((r) => r.status === "failed").length;
+    log(`${tag(p.key)}: deleted routed notes (${okCount} deleted${skipCount ? `, ${skipCount} manual` : ""}${failCount ? `, ${failCount} failed` : ""}${beeResult ? `; Bee: ${beeResult.deleted ? beeResult.detail : beeResult.error}` : ""})`);
+    checkAlerts().catch((e) => log(`alerts couldn't be checked: ${e.message}`));
+    return { key: p.key, type: p.type, id: p.id, title: p.title, results, bee: beeResult };
   }
 
   // ---- one item, for the console to show. Asked of Bee each time and kept for five minutes;
@@ -1473,9 +1631,11 @@ export function createRouter(loaded, {
         attempts: state.attempts[`${destination}/${key}`] ?? 0,
       }));
       let st;
-      if (d.skipped) st = "skipped";
+      if (d.deletedAt && !deliveries.some((x) => x.status === "waiting" || x.status === "failed")) st = "deleted";
+      else if (d.skipped) st = "skipped";
       else if (deliveries.some((x) => x.status === "failed")) st = "failed";
-      else if (deliveries.some((x) => x.status !== "delivered" && x.status !== "dismissed")) st = "waiting";
+      else if (deliveries.some((x) => x.status !== "delivered" && x.status !== "dismissed" && x.status !== "deleted")) st = "waiting";
+      else if (deliveries.length && deliveries.every((x) => x.status === "deleted")) st = "deleted";
       else if (deliveries.length && deliveries.every((x) => x.status === "dismissed")) st = "dismissed";   // it reached nobody, and that was accepted
       else st = "delivered";
       const done = deliveries.filter((x) => x.status === "delivered").map((x) => x.at).sort();
@@ -1483,6 +1643,7 @@ export function createRouter(loaded, {
         key, id: d.id ?? parseKey(key).id, type: d.type ?? parseKey(key).type,
         at: d.at, startedAt: d.startedAt ?? d.at ?? null, minutes: d.minutes ?? null, where: d.where ?? "", words: d.words ?? null,
         status: st, route: d.route ?? null, kind: d.kind ?? null, why: d.why ?? "", skipped: d.skipped ?? "", title: d.title ?? "",
+        deletedAt: d.deletedAt ?? null, beeDeletedAt: d.beeDeletedAt ?? null,
         deliveries,
         deliveredAt: st === "delivered" ? done.at(-1) ?? null : null,
       };
@@ -1516,7 +1677,7 @@ export function createRouter(loaded, {
     // for the console
     status, LOG, log, snapshot, editor, consoleReady,
     config: () => configView(),
-    updateConfig, sweep: () => sweep(), retry, resend, dismiss, setOverride, getConversation, getItem, getBeeLocations,
+    updateConfig, sweep: () => sweep(), retry, resend, dismiss, planDelete, deleteItem, setOverride, getConversation, getItem, getBeeLocations,
     checkDestinations: (o) => checkDestinations(o),
     // for the command line
     start, once, stop, reload, init, lock, unlock, bee, plan, deliverPlan, dryRun, alertTest, drain, probeFollowUps, checkAlerts,

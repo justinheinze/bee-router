@@ -126,12 +126,15 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
       }
       const origin = req.headers.origin;
       if (origin && !allowed.has(String(origin).replace(/^https?:\/\//i, "").toLowerCase())) return send(403, { error: "Wrong origin" });
+      const ownerRole = async () => {
+        const key = req.headers["x-worker-bee-key"];
+        if (key === undefined && origin === "https://" + hostName && await isOwner()) return "owner";
+        return router.editor.authorize(key);
+      };
       if (path === "/api/editor" && req.method === "POST") {
         const input = await readBody(req);
         // Never upgrade a supplied grant, including a review-only MCP token.
-        const key = req.headers["x-worker-bee-key"];
-        const role = key === undefined && origin === "https://" + hostName && await isOwner()
-          ? "owner" : router.editor.authorize(key);
+        const role = await ownerRole();
         if (!role) return send(401, { error: "Invalid or expired key. Run bee-router config-key again." });
         return send(200, router.editor.request(role, input));
       }
@@ -139,6 +142,17 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
 
       if (req.method === "PUT" && path === "/api/config") return send(200, router.updateConfig(body));
       if (req.method !== "POST") return send(404, { error: "Not found" });
+      if (path === "/api/delete/preview") {
+        if ((await ownerRole()) !== "owner") return send(401, { error: "Owner access required. Sign in through Tailscale Serve or unlock with bee-router config-key." });
+        return send(200, router.planDelete(String(body.key ?? "")));
+      }
+      if (path === "/api/delete") {
+        if ((await ownerRole()) !== "owner") return send(401, { error: "Owner access required. Sign in through Tailscale Serve or unlock with bee-router config-key." });
+        return send(200, await router.deleteItem(String(body.key ?? ""), {
+          fromBee: Boolean(body.fromBee),
+          only: body.only ? String(body.only) : null,
+        }));
+      }
       if (path === "/api/sweep") { router.sweep(); return send(200, { ok: true }); }
       if (path === "/api/retry") { router.retry(String(body.destination ?? ""), String(body.key ?? "")); return send(200, { ok: true }); }
       if (path === "/api/dismiss") { router.dismiss(String(body.key ?? "")); return send(200, { ok: true }); }

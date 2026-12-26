@@ -66,9 +66,9 @@ function appsScript() {
   const root = folder("My Drive");
   const must = (map, id, what) => { if (!map.has(id)) throw new Error(`no ${what} ${id}`); return map.get(id); };
   const asDoc = (d) => ({ getId: () => d.id, getBody: () => d.body, saveAndClose() { d.saved++; } });
-  const asFile = (d) => ({ isTrashed: () => d.trashed, getUrl: () => `https://docs.example/d/${d.id}`, setName(t) { d.title = t; }, moveTo(f) { d.folder = f; } });
+  const asFile = (d) => ({ isTrashed: () => d.trashed, setTrashed(v) { d.trashed = Boolean(v); }, getUrl: () => `https://docs.example/d/${d.id}`, setName(t) { d.title = t; }, moveTo(f) { d.folder = f; } });
   const globals = {
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) ?? null, setProperty(k, v) { props.set(k, v); } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) ?? null, setProperty(k, v) { props.set(k, v); }, deleteProperty(k) { props.delete(k); } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: "json" }, createTextOutput: (text) => ({ text, setMimeType() { return this; } }) },
     DocumentApp: {
@@ -194,6 +194,13 @@ test("google-drive.md: a conversation becomes one Doc, a retry finds it, and a r
   assert.equal(plain.ok, true);
   assert.equal([...s.docs.values()].at(-1).folder.name, "Bee conversations");
   assert.deepEqual(s.post({ token: s.token, id: "9002", title: "Another", blocks: [] }), { ok: true, url: plain.url, existed: true });
+
+  // Delete moves the Doc to Drive Trash and forgets its mapping.
+  const trashedDoc = [...s.docs.values()].at(-1);
+  assert.equal(trashedDoc.trashed, false);
+  assert.deepEqual(s.post({ delete: true, token: s.token, id: "9002" }), { ok: true, deleted: true });
+  assert.equal(trashedDoc.trashed, true);
+  assert.deepEqual(s.post({ delete: true, token: s.token, id: "9002" }), { ok: true, deleted: false });
 });
 
 // ---------------------------------------------------------------- checking a signature

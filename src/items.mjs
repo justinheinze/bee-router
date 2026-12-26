@@ -88,7 +88,7 @@ export const TYPES = {
   },
   todo: {
     label: "todo", plural: "todos",
-    list: ["todos", "list"], key: "todos", get: ["todos", "get"], one: ["todo"],
+    list: ["todos", "list"], key: "todos", get: ["todos", "get"], delete: ["todos", "delete"], one: ["todo"],
     stream: ["todo-created", "todo-updated"],
     read: (x) => ({
       title: oneLine(x.text) || `Todo ${x.id}`,
@@ -153,7 +153,7 @@ export const TYPES = {
   },
   fact: {
     label: "fact", plural: "facts",
-    list: ["facts", "list"], key: "facts", get: ["facts", "get"], one: ["fact"],
+    list: ["facts", "list"], key: "facts", get: ["facts", "get"], delete: ["facts", "delete"], one: ["fact"],
     stream: [],
     read: (x) => ({
       title: oneLine(x.text) || `Fact ${x.id}`,

@@ -35,9 +35,18 @@ function doPost(e) {
   try {
     const props = PropertiesService.getScriptProperties();
     const key = "doc:" + id;
+    const known = props.getProperty(key);
+    if (req.delete) {
+      if (!known) return reply_({ ok: true, deleted: false });
+      try {
+        const f = DriveApp.getFileById(known);
+        if (!f.isTrashed()) f.setTrashed(true);
+      } catch (err) {}
+      props.deleteProperty(key);
+      return reply_({ ok: true, deleted: true });
+    }
     const title = String(req.title || "Bee conversation " + id).slice(0, 200);
     const targetFolder = targetFolder_(req.subfolder);
-    const known = props.getProperty(key);
 
     if (known) {
       try {
@@ -161,7 +170,8 @@ In the config:
     "force": "{{resend}}"
   },
   "response": { "ok": "ok", "error": "error", "link": "url" },
-  "check": { "body": { "ping": true, "token": "${DRIVE_TOKEN}" }, "detail": "folder" }
+  "check": { "body": { "ping": true, "token": "${DRIVE_TOKEN}" }, "detail": "folder" },
+  "delete": { "body": { "delete": true, "token": "${DRIVE_TOKEN}", "id": "{{id}}" } }
 }
 ```
 
