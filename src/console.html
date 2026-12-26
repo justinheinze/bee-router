@@ -182,6 +182,8 @@
   .item-result.bad { color: var(--bad); }
   .item-result.warn .ic, .item-result.bad .ic { color: inherit; }
   .item.skipped .item-title { font-weight: 400; color: var(--muted); }
+  .item.deleted .item-title { font-weight: 400; color: var(--muted); text-decoration: line-through; }
+  .item.deleted .item-meta { opacity: .82; }
   .st.muted { color: var(--muted); }
   .st.warn { color: var(--warn); }
   .st.bad { color: var(--bad); font-weight: 550; }
@@ -1253,14 +1255,16 @@ function drawerHtml(x, wmap) {
 function renderFeed() {
   const all = last.activity ?? [], wmap = waitingMap(), names = allRoutes();
   const isIssue = (x) => x.status === "failed" || x.deliveries.some(runBad);
-  const inRoute = (x, r) => x.route === r && x.status !== "skipped";
+  const inRoute = (x, r) => x.route === r && x.status !== "skipped" && x.status !== "deleted";
   if (filter.startsWith("r:") && !names.includes(filter.slice(2))) filter = "all";
   const issues = all.filter(isIssue).length;
+  const deleted = all.filter((x) => x.status === "deleted").length;
   $("#tools").hidden = !all.length;
   const pills = [
     ["all", "All", all.length],
     ...names.map((r) => [`r:${r}`, r, all.filter((x) => inRoute(x, r)).length]),
     ["skipped", "Skipped", all.filter((x) => x.status === "skipped").length],
+    ...(deleted || filter === "deleted" ? [["deleted", "Deleted", deleted]] : []),
     ...(issues || filter === "issues" ? [["issues", "Issues", issues]] : []),
   ];
   paint($("#filterPills"), pills.map(([k, l, n]) =>
@@ -1268,11 +1272,13 @@ function renderFeed() {
 
   const rows = all.filter((x) => {
     if (filter === "skipped") { if (x.status !== "skipped") return false; }
+    else if (filter === "deleted") { if (x.status !== "deleted") return false; }
     else if (filter === "issues") { if (!isIssue(x)) return false; }
     else if (filter !== "all" && !inRoute(x, filter.slice(2))) return false;
     if (!query) return true;
     const hay = [x.id, x.title, x.where, x.why, x.skipped, x.route, x.kind, x.kind ? kindLabel(x.kind) : "", typeLabel(x.type),
-      ...x.deliveries.flatMap((d) => [d.destination, d.result, d.error])];
+      x.status === "deleted" ? "deleted" : "",
+      ...x.deliveries.flatMap((d) => [d.destination, d.result, d.detail, d.error])];
     return hay.filter(Boolean).join(" ").toLowerCase().includes(query);
   });
 
@@ -1286,15 +1292,19 @@ function renderFeed() {
   const days = new Map();
   for (const x of rows) { const k = dayKey(when(x)); if (!days.has(k)) days.set(k, []); days.get(k).push(x); }
   paint($("#feed"), [...days].map(([k, items]) => {
-    const kept = items.filter((x) => x.status !== "skipped").length, skipped = items.length - kept;
-    const tally = [kept ? `${kept} kept` : "", skipped ? `${skipped} skipped` : ""].filter(Boolean).join(" · ");
+    const skippedCount = items.filter((x) => x.status === "skipped").length;
+    const deletedCount = items.filter((x) => x.status === "deleted").length;
+    const kept = items.length - skippedCount - deletedCount;
+    const tally = [kept ? `${kept} kept` : "", skippedCount ? `${skippedCount} skipped` : "", deletedCount ? `${deletedCount} deleted` : ""].filter(Boolean).join(" · ");
     return `<h2 class="day-h">${esc(dayLabel(k))}<span>${tally}</span></h2><div class="card list">${items.map((x) => {
-      const st = statusOf(x, wmap), open = expanded.has(x.key), skippedRow = x.status === "skipped", key = esc(x.key);
+      const st = statusOf(x, wmap), open = expanded.has(x.key), skippedRow = x.status === "skipped", deletedRow = x.status === "deleted", key = esc(x.key);
       // Only a conversation is sorted by the rules, so only it has a reason worth showing.
       const meta = skippedRow
         ? [esc(cap(x.skipped)), esc(shortPlace(x.where))].filter(Boolean).join(" · ")
-        : `${routeChip(x.route)}${kindChip(x.kind)}${typeChip(x.type)}${[x.type === "conversation" ? esc(cap(x.why)) : "", esc(shortPlace(x.where))].filter(Boolean).join(" · ")}`;
-      return `<article class="item ${skippedRow ? "skipped" : ""} ${open ? "open" : ""}">
+        : deletedRow
+          ? `${routeChip(x.route)}${typeChip(x.type)}${[x.deletedAt ? `Deleted ${esc(stamp(x.deletedAt))}` : "Deleted", esc(shortPlace(x.where))].filter(Boolean).join(" · ")}`
+          : `${routeChip(x.route)}${kindChip(x.kind)}${typeChip(x.type)}${[x.type === "conversation" ? esc(cap(x.why)) : "", esc(shortPlace(x.where))].filter(Boolean).join(" · ")}`;
+      return `<article class="item ${skippedRow ? "skipped" : ""} ${deletedRow ? "deleted" : ""} ${open ? "open" : ""}">
         <div class="item-head" data-act="expand" data-key="${key}">
           <div class="item-time">${esc(timeOf(when(x)))}${x.minutes ? `<small>${esc(x.minutes)} min</small>` : ""}</div>
           <div class="item-main">
@@ -1335,13 +1345,15 @@ function toggleRow(key) {
 function renderDigest() {
   const all = last.activity ?? [], wmap = waitingMap(), names = allRoutes();
   const convs = all.filter((x) => x.type === "conversation"), cutoff = clock() - 7 * 86_400_000;
-  const recent = (x) => Date.parse(when(x)) >= cutoff, isKept = (x) => x.status !== "skipped";
+  const recent = (x) => Date.parse(when(x)) >= cutoff, isKept = (x) => x.status !== "skipped" && x.status !== "deleted";
   const week = convs.filter(recent), kept = week.filter(isKept);
+  const weekSkipped = week.filter((x) => x.status === "skipped").length;
+  const weekDeleted = week.filter((x) => x.status === "deleted").length;
   const perRoute = names.map((r) => [r, kept.filter((x) => x.route === r).length]).filter(([, n]) => n);
   const perKind = [...new Set(kept.map((x) => x.kind).filter(Boolean))].map((k) => [k, kept.filter((x) => x.kind === k).length]);
-  const others = Object.keys(TYPES).filter((t) => t !== "conversation").map((t) => [t, all.filter((x) => x.type === t && recent(x)).length]).filter(([, n]) => n);
+  const others = Object.keys(TYPES).filter((t) => t !== "conversation").map((t) => [t, all.filter((x) => x.type === t && x.status !== "deleted" && recent(x)).length]).filter(([, n]) => n);
   paint($("#digestWeek"), all.length ? `In the last 7 days: <b>${kept.length}</b> ${kept.length === 1 ? "conversation" : "conversations"} kept${perRoute.length
-    ? ` (${perRoute.map(([r, n]) => `${n} ${esc(r)}`).join(", ")}${perKind.length ? `; ${perKind.map(([k, n]) => `${n} ${esc(kindLabel(k))}`).join(", ")}` : ""})` : ""} and <b>${week.length - kept.length}</b> skipped.${others.length
+    ? ` (${perRoute.map(([r, n]) => `${n} ${esc(r)}`).join(", ")}${perKind.length ? `; ${perKind.map(([k, n]) => `${n} ${esc(kindLabel(k))}`).join(", ")}` : ""})` : ""}, <b>${weekSkipped}</b> skipped${weekDeleted ? `, and <b>${weekDeleted}</b> deleted` : ""}.${others.length
     ? ` Also ${esc(andList(others.map(([t, n]) => typeCount(t, n))))}.` : ""}` : "");
 
   const days = new Map();
@@ -1351,14 +1363,19 @@ function renderDigest() {
     return;
   }
   paint($("#digestDays"), [...days].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 14).map(([k, items]) => {
-    const kept = items.filter(isKept), skipped = items.filter((x) => !isKept(x));
-    const tally = [...names.map((r) => { const n = kept.filter((x) => x.route === r).length; return n ? `${n} ${r}` : ""; }), skipped.length ? `${skipped.length} skipped` : ""].filter(Boolean).join(" · ");
+    const kept = items.filter(isKept), skipped = items.filter((x) => x.status === "skipped"), del = items.filter((x) => x.status === "deleted");
+    const tally = [
+      ...names.map((r) => { const n = kept.filter((x) => x.route === r).length; return n ? `${n} ${r}` : ""; }),
+      skipped.length ? `${skipped.length} skipped` : "",
+      del.length ? `${del.length} deleted` : "",
+    ].filter(Boolean).join(" · ");
     const rows = kept.map((x) => `<div class="dg">
       <div class="dg-t">${routeChip(x.route)}${kindChip(x.kind)}${typeChip(x.type)}${esc(nameOf(x))} <span class="dg-when">${esc(timeOf(when(x)))}${x.minutes ? ` · ${esc(x.minutes)} min` : ""}</span></div>
       ${deliveriesHtml(x, wmap, true)}
     </div>`).join("");
     const skipRow = skipped.length ? `<div class="dg dg-skipped">Skipped: ${skipped.map((s) => esc(nameOf(s))).join(" · ")}</div>` : "";
-    return `<h2 class="day-h">${esc(dayLabel(k))}<span>${esc(tally)}</span></h2><div class="card list">${rows}${skipRow}</div>`;
+    const delRow = del.length ? `<div class="dg dg-skipped">Deleted: ${del.map((s) => esc(nameOf(s))).join(" · ")}</div>` : "";
+    return `<h2 class="day-h">${esc(dayLabel(k))}<span>${esc(tally)}</span></h2><div class="card list">${rows}${skipRow}${delRow}</div>`;
   }).join(""));
 }
 
