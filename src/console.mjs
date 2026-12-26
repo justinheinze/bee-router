@@ -151,6 +151,7 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
         return send(200, await router.deleteItem(String(body.key ?? ""), {
           fromBee: Boolean(body.fromBee),
           only: body.only ? String(body.only) : null,
+          purge: Boolean(body.purge),
         }));
       }
       if (path === "/api/sweep") { router.sweep(); return send(200, { ok: true }); }

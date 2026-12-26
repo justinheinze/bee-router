@@ -226,6 +226,8 @@
   .del-a { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
   button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 38%, var(--line)); }
   button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+  button.danger.solid { background: var(--bad); color: #fff; border-color: var(--bad); }
+  button.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 86%, #000); }
   button.link.danger { border-color: transparent; }
 
   .empty { padding: 34px 20px; text-align: center; color: var(--muted); }
@@ -1205,13 +1207,13 @@ function factsOf(x, p) {
 const deletePlans = new Map();
 
 function deleteHtml(x) {
-  const key = esc(x.key);
+  const key = esc(x.key), isDeleted = x.status === "deleted";
   if (!tailscaleOwner && !editorToken) {
     return `<div class="delbox"><a class="link" href="#settings/config">Unlock in Settings → Config to delete routed notes</a></div>`;
   }
   const st = deletePlans.get(x.key);
   if (!st) {
-    return `<div class="delbox"><button type="button" class="link danger" data-act="del-preview" data-key="${key}" data-fk="delp:${key}">Delete routed notes…</button></div>`;
+    return `<div class="delbox"><button type="button" class="link danger" data-act="del-preview" data-key="${key}" data-fk="delp:${key}">${isDeleted ? "Delete permanently…" : "Delete routed notes…"}</button></div>`;
   }
   if (st.loading) return `<div class="delbox open"><p class="facts">Checking what can be deleted…</p></div>`;
   if (st.error) {
@@ -1231,11 +1233,15 @@ function deleteHtml(x) {
     : `<p class="facts">${esc(p.bee.deleted ? "Already deleted from Bee." : p.bee.detail)}</p>`;
   const working = busy.has(`del:${x.key}`);
   return `<div class="delbox open">
-    <h3>Delete routed notes</h3>
-    ${rows ? `<ul>${rows}</ul>` : `<p class="facts">No routed destinations to clean up; this marks the item deleted so it won’t be routed again.</p>`}
+    <h3>${isDeleted ? "Delete permanently" : "Delete routed notes"}</h3>
+    ${rows ? `<ul>${rows}</ul>` : ""}
+    <p class="facts">${isDeleted
+      ? "Removes this item from Activity, Digest, and the delivery log. Only its ID is remembered so Bee won’t route it again."
+      : "Delete routed notes keeps a struck-through record here. Delete permanently removes it from Activity, Digest, and the delivery log too."}</p>
     ${beeLine}
     <div class="del-a">
-      <button type="button" class="danger" data-act="del-confirm" data-key="${key}" data-fk="delc:${key}" ${working ? "disabled" : ""}>${working ? "Deleting…" : "Delete now"}</button>
+      ${isDeleted ? "" : `<button type="button" class="danger" data-act="del-confirm" data-key="${key}" data-fk="delc:${key}" ${working ? "disabled" : ""}>${working ? "Deleting…" : "Delete routed notes"}</button>`}
+      <button type="button" class="danger solid" data-act="del-purge" data-key="${key}" data-fk="delz:${key}" ${working ? "disabled" : ""}>${working ? "Deleting…" : "Delete permanently"}</button>
       <button type="button" class="link" data-act="del-cancel" data-key="${key}" data-fk="delx:${key}" ${working ? "disabled" : ""}>Cancel</button>
     </div>
   </div>`;
@@ -1485,17 +1491,19 @@ document.addEventListener("click", async (e) => {
     return renderFeed();
   }
   if (act === "del-cancel") { deletePlans.delete(el.dataset.key); return renderFeed(); }
-  if (act === "del-confirm") {
-    const key = el.dataset.key, st = deletePlans.get(key), id = `del:${key}`;
+  if (act === "del-confirm" || act === "del-purge") {
+    const key = el.dataset.key, st = deletePlans.get(key), id = `del:${key}`, purge = act === "del-purge";
     busy.add(id); renderFeed();
     try {
-      const res = await api("POST", "/api/delete", { key, fromBee: Boolean(st?.fromBee) }, editorToken);
+      const res = await api("POST", "/api/delete", { key, fromBee: Boolean(st?.fromBee), purge }, editorToken);
       deletePlans.delete(key);
+      if (res.purged) { expanded.delete(key); previews.delete(key); }
       const del = res.results.filter((r) => r.status === "deleted").length;
       const fail = res.results.filter((r) => r.status === "failed");
       const manual = res.results.filter((r) => r.status === "skipped").map((r) => r.destination);
       const bits = [];
-      if (del) bits.push(`Deleted ${plural(del, "routed copy", "routed copies")}`);
+      if (res.purged) bits.push(del ? `Permanently deleted (${plural(del, "routed copy", "routed copies")} removed)` : "Permanently deleted from Worker Bee");
+      else if (del) bits.push(`Deleted ${plural(del, "routed copy", "routed copies")}`);
       else bits.push("Marked deleted");
       if (manual.length) bits.push(`${manual.join(", ")} left for manual cleanup`);
       if (fail.length) bits.push(`${fail.map((f) => `${f.destination}: ${f.error}`).join("; ")}`);

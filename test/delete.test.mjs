@@ -275,6 +275,23 @@ test("console /api/delete endpoints are gated behind Tailscale Serve owner or ow
       assert.equal(code, 0, lines.join("\n"));
       assert.match(lines.join("\n"), /✓ archive: deleted/);
       assert.equal(router.snapshot().activity.find((x) => x.key === "conversation-901").status, "deleted");
+
+      // Permanent delete via Tailscale Serve owner erases the item from Activity, state.items, and deliveries.jsonl,
+      // while keeping an invisible purged ID so polling Bee does not re-deliver it.
+      const purgeRes = await post("/api/delete", { key: "conversation-901", purge: true }, {
+        Host: "box.tail.ts.net:4747", Origin: "https://box.tail.ts.net:4747", "Tailscale-User-Login": "owner@example.com",
+      });
+      assert.equal(purgeRes.status, 200);
+      const purged = await purgeRes.json();
+      assert.equal(purged.purged, true);
+      assert.equal(router.snapshot().activity.find((x) => x.key === "conversation-901"), undefined);
+      assert.equal(router.state().items["conversation-901"], undefined);
+      assert.ok(router.state().purged["conversation-901"] > 0);
+      assert.ok(!readFileSync(router.paths.journal, "utf8").includes("conversation-901"));
+
+      // Polling Bee again does NOT re-import or re-deliver the permanently deleted conversation.
+      await router.once();
+      assert.equal(router.snapshot().activity.find((x) => x.key === "conversation-901"), undefined);
     } finally {
       server.close();
       router.unlock();

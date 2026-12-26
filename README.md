@@ -726,7 +726,7 @@ bee-router check            is everything set up? --json
 bee-router dry-run [n]      where the latest n conversations would go (5). Sends nothing
 bee-router test <file>      what one saved item would send. --sample [type], --deliver, --to, --route, --kind, --full, --json
 bee-router send <id>        send one Bee conversation now, once. --route, --kind, --to
-bee-router delete <key>     delete routed copies of an item. --dry-run, --to, --from-bee, --json
+bee-router delete <key>     delete routed copies of an item. --dry-run, --to, --from-bee, --purge, --json
 bee-router status           what is waiting, what failed or is wrong, the latest deliveries. --json
 bee-router config-key       print a temporary key for the JSON editor
 bee-router mcp              serve configuration tools on stdio. --allow-write enables direct saves

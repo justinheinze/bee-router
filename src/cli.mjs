@@ -33,7 +33,7 @@ Usage: bee-router [command] [options]
   send <id>            send one Bee conversation now, once. --route and --kind say where
                        (otherwise the rules decide); --to sends it to one destination only
   delete <key>         delete routed copies of an item. --dry-run previews; --to limits to one
-                       destination; --from-bee also deletes todos and facts in Bee
+                       destination; --from-bee deletes todos/facts in Bee; --purge removes it from history
   status               what is waiting, what failed or is wrong, the latest deliveries
   config-key           print a private 30-minute key for Settings → Config\n  mcp                  serve config tools on stdio. --allow-write also lets agents apply proposals\n  alert-test           send a test alert and close it again
   service install      run it in the background and at every login
@@ -57,7 +57,7 @@ The README has the config reference and recipes for n8n, Zapier, Make, Google Dr
 const STOP_WAIT_MS = 10_000;
 
 const VALUE_FLAGS = new Set(["config", "to", "route", "kind", "name", "node", "example"]);
-const BOOL_FLAGS = new Set(["allow-write", "backfill", "no-console", "json", "full", "quiet", "deliver", "sample", "force", "list", "no-start", "dry-run", "from-bee", "help", "version"]);
+const BOOL_FLAGS = new Set(["allow-write", "backfill", "no-console", "json", "full", "quiet", "deliver", "sample", "force", "list", "no-start", "dry-run", "from-bee", "purge", "help", "version"]);
 
 export function parseArgs(argv) {
   const flags = {}, rest = [];
@@ -450,8 +450,8 @@ export async function main(argv, { out = (s = "") => process.stdout.write(`${s}\
           return 0;
         }
         const res = viaConsole
-          ? await callRunning("/api/delete", { key: rest[1], fromBee: Boolean(flags["from-bee"]), only: flags.to ?? null })
-          : await router.deleteItem(rest[1], { fromBee: Boolean(flags["from-bee"]), only: flags.to ?? null });
+          ? await callRunning("/api/delete", { key: rest[1], fromBee: Boolean(flags["from-bee"]), only: flags.to ?? null, purge: Boolean(flags.purge) })
+          : await router.deleteItem(rest[1], { fromBee: Boolean(flags["from-bee"]), only: flags.to ?? null, purge: Boolean(flags.purge) });
         if (flags.json) { json(res); return res.results.some((r) => r.status === "failed") || res.bee?.deleted === false ? 1 : 0; }
         out(`${res.key}${res.title ? ` · ${res.title}` : ""}`);
         for (const r of res.results) {
@@ -459,6 +459,7 @@ export async function main(argv, { out = (s = "") => process.stdout.write(`${s}\
           out(`${mark} ${r.destination}: ${r.error ?? r.detail ?? r.status}`);
         }
         if (res.bee) out(`${res.bee.deleted ? "✓" : "✗"} Bee: ${res.bee.error ?? res.bee.detail}`);
+        if (res.purged) out("✓ Removed permanently from Worker Bee history.");
         return res.results.some((r) => r.status === "failed") || res.bee?.deleted === false ? 1 : 0;
       }
 

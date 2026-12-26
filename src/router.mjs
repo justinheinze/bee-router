@@ -95,7 +95,7 @@ export function createRouter(loaded, {
     // First run: only what Bee records from now on. With --backfill, also what it recorded in the last delivery.historyDays days.
     s.version ??= 2;
     s.since ??= backfill ? now() - cfg.delivery.historyDays * 86_400_000 : now();
-    for (const k of ["items", "seen", "firstSeen", "attempts", "retryAfter", "problems", "alerts"]) s[k] ??= {};
+    for (const k of ["items", "purged", "seen", "firstSeen", "attempts", "retryAfter", "problems", "alerts"]) s[k] ??= {};
     if (!Array.isArray(s.pastOverrides)) s.pastOverrides = [];
     return s;
   }
@@ -119,6 +119,19 @@ export function createRouter(loaded, {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       try { if (statSync(paths.journal).size > 5_000_000) renameSync(paths.journal, `${paths.journal}.1`); } catch {}
       appendFileSync(paths.journal, JSON.stringify({ at: new Date(now()).toISOString(), ...entry }) + "\n", { mode: 0o600 });
+    } catch {}
+  }
+
+  function purgeJournal(key) {
+    if (!existsSync(paths.journal)) return;
+    try {
+      const kept = readFileSync(paths.journal, "utf8").split("\n").filter((line) => {
+        if (!line.trim()) return false;
+        try { return JSON.parse(line)?.key !== key; } catch { return true; }
+      });
+      const tmp = `${paths.journal}.${process.pid}.tmp`;
+      writeFileSync(tmp, kept.length ? kept.join("\n") + "\n" : "", { mode: 0o600 });
+      renameSync(tmp, paths.journal);
     } catch {}
   }
 
@@ -680,6 +693,7 @@ export function createRouter(loaded, {
     const { conversation: c } = await bee.json("conversations", "get", id);
     if (!c) throw new Error(`Bee has no conversation ${id}`);
     const key = keyOf("conversation", id);
+    delete state.purged[key];
     const before = state.items[key];
     const a = about(c, cfg.timeZone);
     const schedule = scheduleFor(c, cfg), place = placeFor(c, cfg);
@@ -779,9 +793,11 @@ export function createRouter(loaded, {
 
   /**
    * Deletes routed copies of an item (and cancels any queued/failed copies). Keeps a tombstone in
-   * state.json so polling Bee won't re-deliver it. With fromBee: true, also deletes todos/facts in Bee.
+   * state.json so polling Bee won't re-deliver it. With purge: true, erases the item completely
+   * from state.items and deliveries.jsonl while keeping only its key in state.purged so polling
+   * Bee still won't re-deliver it. With fromBee: true, also deletes todos/facts in Bee.
    */
-  async function deleteItem(input, { fromBee = false, only = null } = {}) {
+  async function deleteItem(input, { fromBee = false, only = null, purge = false } = {}) {
     const p = planDelete(input);
     const rec = state.items[p.key];
     if (only && !p.destinations.some((d) => d.destination === only)) {
@@ -804,7 +820,7 @@ export function createRouter(loaded, {
       if (entry.action === "cancel") {
         rec.to ??= {};
         rec.to[name] = { ...(rec.to[name] ?? {}), status: "deleted", deletedAt: at, detail: "cancelled before delivery" };
-        journal({ key: p.key, destination: name, status: "deleted", detail: "cancelled before delivery" });
+        if (!purge) journal({ key: p.key, destination: name, status: "deleted", detail: "cancelled before delivery" });
         results.push({ destination: name, status: "deleted", detail: "cancelled before delivery" });
       } else if (entry.action === "delete") {
         const d = named(name), adapter = adapterFor(d.type), prev = rec.to?.[name] ?? {};
@@ -820,12 +836,12 @@ export function createRouter(loaded, {
           } else {
             const detail = out.detail ?? "deleted";
             rec.to[name] = { ...prev, status: "deleted", deletedAt: at, detail };
-            journal({ key: p.key, destination: name, status: "deleted", detail });
+            if (!purge) journal({ key: p.key, destination: name, status: "deleted", detail });
             results.push({ destination: name, status: "deleted", detail });
           }
         } catch (e) {
           const error = redact(e?.message ?? String(e), secrets);
-          journal({ key: p.key, destination: name, status: "delete_failed", error });
+          if (!purge) journal({ key: p.key, destination: name, status: "delete_failed", error });
           results.push({ destination: name, status: "failed", error });
         }
       } else if (entry.action === "already_deleted") {
@@ -858,18 +874,26 @@ export function createRouter(loaded, {
       }
     }
 
-    const remaining = Object.values(rec.to ?? {});
-    const allDone = !remaining.some((x) => x.status === "waiting" || x.status === "failed");
-    if ((!only && allDone) || (remaining.length > 0 && remaining.every((x) => x.status === "deleted" || x.status === "dismissed"))) {
-      rec.deletedAt = at;
+    if (purge && !only) {
+      const stampMs = Date.parse(rec.startedAt ?? rec.at ?? "");
+      state.purged[p.key] = Number.isFinite(stampMs) ? stampMs : now();
+      delete state.items[p.key];
+      delete state.firstSeen[p.key];
+      purgeJournal(p.key);
+    } else {
+      const remaining = Object.values(rec.to ?? {});
+      const allDone = !remaining.some((x) => x.status === "waiting" || x.status === "failed");
+      if ((!only && allDone) || (remaining.length > 0 && remaining.every((x) => x.status === "deleted" || x.status === "dismissed"))) {
+        rec.deletedAt = at;
+      }
     }
     saveState();
     const okCount = results.filter((r) => r.status === "deleted").length;
     const skipCount = results.filter((r) => r.status === "skipped").length;
     const failCount = results.filter((r) => r.status === "failed").length;
-    log(`${tag(p.key)}: deleted routed notes (${okCount} deleted${skipCount ? `, ${skipCount} manual` : ""}${failCount ? `, ${failCount} failed` : ""}${beeResult ? `; Bee: ${beeResult.deleted ? beeResult.detail : beeResult.error}` : ""})`);
+    log(`${tag(p.key)}: ${purge && !only ? "permanently deleted" : "deleted routed notes"} (${okCount} deleted${skipCount ? `, ${skipCount} manual` : ""}${failCount ? `, ${failCount} failed` : ""}${beeResult ? `; Bee: ${beeResult.deleted ? beeResult.detail : beeResult.error}` : ""})`);
     checkAlerts().catch((e) => log(`alerts couldn't be checked: ${e.message}`));
-    return { key: p.key, type: p.type, id: p.id, title: p.title, results, bee: beeResult };
+    return { key: p.key, type: p.type, id: p.id, title: p.title, purged: Boolean(purge && !only), results, bee: beeResult };
   }
 
   // ---- one item, for the console to show. Asked of Bee each time and kept for five minutes;
@@ -1104,7 +1128,8 @@ export function createRouter(loaded, {
       const page_ = res.conversations ?? [];
       const before = found.length;
       for (const c of page_) {
-        if (ms(c.start_time) >= state.since && !state.items[keyOf("conversation", c.id)] && isFinished(c, now())) found.push(c);
+        const k = keyOf("conversation", c.id);
+        if (ms(c.start_time) >= state.since && !state.items[k] && !state.purged[k] && isFinished(c, now())) found.push(c);
       }
       cursor = res.next_cursor;
       ended = !cursor || page_.length === 0 || page_.every((c) => ms(c.start_time) < state.since);
@@ -1184,7 +1209,8 @@ export function createRouter(loaded, {
       }
       const base = state.seen[type];
       const unseen = items.filter((x) => {
-        if (x?.id == null || state.items[keyOf(type, x.id)] || base.ids.includes(String(x.id))) return false;
+        const k = x?.id == null ? null : keyOf(type, x.id);
+        if (!k || state.items[k] || state.purged[k] || base.ids.includes(String(x.id))) return false;
         const created = createdMs(type, x);
         return created == null || created >= base.since;
       });
@@ -1229,9 +1255,12 @@ export function createRouter(loaded, {
     for (const [key, rec] of Object.entries(state.items)) {
       const t = Date.parse(rec.startedAt ?? rec.at ?? "");
       if (!(t < horizon)) continue;
-      if (Object.values(rec.to ?? {}).some((d) => d.status !== "delivered" && d.status !== "dismissed")) continue;   // still owed somewhere
+      if (Object.values(rec.to ?? {}).some((d) => d.status !== "delivered" && d.status !== "dismissed" && d.status !== "deleted")) continue;   // still owed somewhere
       delete state.items[key];
       changed = true;
+    }
+    for (const [key, t] of Object.entries(state.purged)) {
+      if (Number(t) < horizon) { delete state.purged[key]; changed = true; }
     }
     if (state.since < horizon) { state.since = horizon; changed = true; }
     if (changed) saveState();
