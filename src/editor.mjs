@@ -5,13 +5,15 @@
 // Three roles. The owner (a key from the CLI, or the trusted Tailscale login) reads everything and
 // saves. An agent reads a view without addresses, programs or secrets and can only propose: the
 // owner reviews and saves. A writer is an agent the owner started with --allow-write: it may save
-// what it proposed. Private values (the .env file) are the owner's alone, and are never read back.
+// what it proposed about how conversations are sorted (routes and rules). Where they are sent and
+// what Worker Bee runs stay the owner's to save. Private values (the .env file) are the owner's
+// alone, and are never read back.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync, existsSync, rmSync, realpathSync } from "node:fs";
+import { readFileSync, existsSync, rmSync, realpathSync, openSync, fstatSync, statSync, closeSync, constants } from "node:fs";
 import { join } from "node:path";
 import { normalize, editableView, writeJson } from "./config.mjs";
 import { references } from "./template.mjs";
-import { SETUP_ACTIONS, catalog, draftFor, hintsOf, overview, review, tryRoute } from "./setup.mjs";
+import { SETUP_ACTIONS, catalog, draftFor, hintsOf, overview, ownersPart, review, tryRoute } from "./setup.mjs";
 
 const lifetime = 30 * 60_000;
 const ticketLife = 60_000;
@@ -31,14 +33,42 @@ const sameFile = (a, b) => {
   try { return realpathSync(a) === realpathSync(b); } catch { return false; }
 };
 
+/**
+ * The lock, read only if it is the router's own: an ordinary file, not a link, that belongs to the
+ * user asking (or, asked as root, to whoever the config belongs to). What it says decides where a
+ * key or a private value is sent, so a lock that someone else put there is refused in words, and
+ * is never taken for "not running". The router writes it for its user alone, and another user can
+ * only replace it, which makes the new one theirs. Windows has no such owner to ask: there the
+ * folder's own permissions are what keeps others out.
+ */
+function readLock(loaded) {
+  const path = join(loaded.dataDir, "router.lock");
+  const refused = () => Object.assign(new Error(`${path} isn't Worker Bee's own lock: it belongs to another user, or it is a link to another file. It says where a key would be sent, so nothing was sent and nothing was saved. Make the data folder yours alone (chmod 700 "${loaded.dataDir}"), delete that file, then start Worker Bee again.`), { distrusted: true });
+  let fd;
+  // Never through a link: what a link points at is somebody's choice of file, not the router's lock.
+  try { fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); }
+  catch (e) { throw ["ELOOP", "EMLINK"].includes(e.code) ? refused() : e; }
+  try {
+    const info = fstatSync(fd);
+    if (typeof process.getuid === "function") {
+      const me = process.getuid();
+      let owner = me;
+      if (me === 0) { try { owner = statSync(loaded.path).uid; } catch {} }
+      if (!info.isFile() || info.uid !== owner) throw refused();
+    }
+    return JSON.parse(readFileSync(fd, "utf8"));
+  } finally { closeSync(fd); }
+}
+
 /** Where the running router listens, and its key. Only someone who can read its private lock file gets here. */
 function running(loaded) {
   let lock;
   try {
-    lock = JSON.parse(readFileSync(join(loaded.dataDir, "router.lock"), "utf8"));
+    lock = readLock(loaded);
     process.kill(lock.pid, 0);
     if (typeof lock.editor?.path !== "string" || !sameFile(lock.editor.path, loaded.path) || !lock.editor.port) throw new Error();
-  } catch {
+  } catch (e) {
+    if (e?.distrusted) throw e;
     throw new Error("Start Worker Bee with the console enabled on this machine and check --config.");
   }
   return lock.editor;
@@ -164,6 +194,13 @@ function forAgent(cfg) {
 const OWNER_ONLY = "Private values are the owner's to set: in the console under Destinations, or with \"bee-router secret set NAME\". They never go through an agent.";
 
 /**
+ * A destination's state as an agent is told it. Why one isn't ready can name a program's path or a
+ * folder, which an agent isn't shown. It is told the name of a private value that is missing (it
+ * has to ask the owner for that), and otherwise only that there is something for the owner to see.
+ */
+const hushed = (d) => (d.ready || d.missing ? d : { ...d, detail: "not ready. The owner sees why in the console, under Destinations." });
+
+/**
  * current: () => { raw, cfg, env, fileChanged, health } as the router holds them now.
  * save: (raw, cfg, source) writes the config and takes it into use.
  * does: what else the router does for the owner:
@@ -210,7 +247,11 @@ export function createEditor(loaded, current, save, does = {}) {
     const owner = role === "owner";
     const action = body?.action;
     if (proposal && (proposal.base !== version || proposal.expires <= Date.now())) proposal = null;
-    const destinations = () => health?.().destinations ?? [];
+    const state = () => {
+      const h = health ? health() : {};
+      return owner || !h.destinations ? h : { ...h, destinations: h.destinations.map(hushed) };
+    };
+    const destinations = () => state().destinations ?? [];
 
     // ------------------------------------------------ reading, trying and checking: nothing changes
     if (owner && action === "status") return { version, proposal: proposal?.id };
@@ -219,7 +260,7 @@ export function createEditor(loaded, current, save, does = {}) {
         version,
         canApply: role === "writer" || owner,
         pendingConfig: Boolean(proposal),
-        ...(health ? health() : {}),
+        ...state(),
       };
     }
     if (action === "test_route") {
@@ -297,13 +338,19 @@ export function createEditor(loaded, current, save, does = {}) {
 
     // Checked against what is in use now, whatever it was built on. A value that comes with the change counts as set.
     const valueOf = (name) => (Object.hasOwn(secrets, name) ? secrets[name] : env(name));
+    valueOf.where = (name) => (Object.hasOwn(secrets, name) ? "file" : env.where?.(name) ?? null);
     const { next, changes, warnings, notes, summary, needs } = review(raw, cfg, draft, valueOf, hints);
     const proof = sign(key, version + JSON.stringify(draft));
+    // What of this change waits for the owner, whoever staged it and however they were started.
+    const forOwner = owner ? [] : ownersPart(raw, draft);
 
     if (!owner && (setup || action === "propose")) {
       if (!changes.length) throw new Error("No settings would change.");
       proposal = { id: randomBytes(16).toString("hex"), base: version, draft, by: role, expires: Date.now() + lifetime, renamed: hints.renamed ?? null };
-      return { id: proposal.id, expires: proposal.expires, changes: changes.map(c => c.path), summary, warnings, needs, saved: false };
+      return {
+        id: proposal.id, expires: proposal.expires, changes: changes.map(c => c.path), summary, warnings, needs, saved: false,
+        ...(role === "writer" ? { canApply: !forOwner.length, forOwner } : {}),
+      };
     }
     if (owner && setup) {
       const keeping = Object.keys(secrets);
@@ -321,6 +368,10 @@ export function createEditor(loaded, current, save, does = {}) {
     if (action === "apply" || action === "commit") {
       if (body.id && body.id !== proposal?.id) throw conflict("Proposal expired or replaced. Review the new proposal.");
       if (!changes.length || (owner && body.proof !== proof)) throw conflict("Preview the exact changes before saving.");
+      // It stays staged: the owner reviews it in the console like any other proposal.
+      if (forOwner.length) {
+        throw new Error(`This one is the owner's to save, because it changes ${forOwner.join(", ")}. An agent saves how conversations are sorted: routes and rules. Where they are sent and what Worker Bee runs wait for the owner, who reviews this in the console under Settings → Advanced.`);
+      }
       writeJson(backup, raw, 0o600);
       save(draft, next, owner ? "console editor" : "MCP");
       proposal = null;

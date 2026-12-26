@@ -37,7 +37,10 @@ export function requireSettings(dest, ctx) {
   }
 }
 
-/** Is this destination set up? { ready, detail } without throwing. */
+/**
+ * Is this destination set up? { ready, detail, missing } without throwing. missing: the name of
+ * the private value it is waiting for, when that is what it lacks.
+ */
 export function readiness(dest, ctx) {
   const adapter = adapterFor(dest.type);
   if (!adapter) return { ready: false, detail: `"${dest.type}" isn't a kind of destination` };
@@ -46,6 +49,6 @@ export function readiness(dest, ctx) {
     adapter.ready?.(dest, ctx);
     return { ready: true, detail: "set up" };
   } catch (e) {
-    return { ready: false, detail: e.message };
+    return { ready: false, detail: e.message, ...(e instanceof MissingSetting ? { missing: e.setting } : {}) };
   }
 }

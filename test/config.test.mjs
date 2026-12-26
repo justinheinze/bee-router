@@ -206,6 +206,15 @@ test("what the console may change: the rules and a few numbers, and nothing else
   assert.throws(() => applyPatch(raw, { rules: { fallback: "Hobby" } }), /rules\.fallback: "Hobby" isn't one of your routes/);
   assert.throws(() => applyPatch(raw, { bee: { pollSeconds: 1 } }), /bee\.pollSeconds/);
   assert.throws(() => applyPatch(raw, null), /Nothing to save/);
+  // Only what a rule can hold: a stray key would be kept, and every change checked whole would then be refused for it.
+  assert.throws(() => applyPatch(raw, { rules: { tags: [{ phrases: ["bee x"], route: "Work", surprise: 1 }] } }), /^Error: rules\.tags\[0\]\.surprise: isn't a setting here$/);
+  assert.throws(() => applyPatch(raw, { rules: { places: [{ name: "Home", lat: 1, lng: 2, radiusMeters: 50, route: "Work", extra: {} }] } }), /rules\.places\[0\]\.extra: isn't a setting here/);
+  // What someone wrote into the file by hand stays theirs, and doesn't stop the page from saving beside it.
+  const byHand = sampleRaw();
+  byHand.rules.schedules = [{ name: "Expo", route: "Work", from: "2027-02-07", to: "2027-02-09", note: "by hand" }];
+  const beside = applyPatch(byHand, { rules: { minWords: 9, schedules: [{ name: "Fair", route: "Work", from: "2027-01-05" }, ...byHand.rules.schedules] } });
+  assert.deepEqual([beside.raw.rules.minWords, beside.raw.rules.schedules[1].note], [9, "by hand"]);
+  assert.throws(() => applyPatch(byHand, { rules: { schedules: [{ ...byHand.rules.schedules[0], other: 1 }] } }), /rules\.schedules\[0\]\.other: isn't a setting here/);
   // The retry numbers are numbers: what a form field holds is text until the page makes it one.
   for (const maxAttempts of [0, 2.5, "3", null]) assert.throws(() => applyPatch(raw, { delivery: { maxAttempts } }), /delivery\.maxAttempts: 1 or more/);
   for (const backoffSeconds of [[], [0], [60, "120"], [60, null], "60", 60]) assert.throws(() => applyPatch(raw, { delivery: { backoffSeconds } }), /delivery\.backoffSeconds: a list of waits in seconds/);

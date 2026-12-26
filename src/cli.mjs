@@ -68,7 +68,7 @@ Look after it
                        destination; --from-bee deletes todos/facts in Bee; --purge removes it from history
   config-key           print a private 30-minute key that unlocks the console, to paste there
   mcp                  serve setup tools to an AI agent on stdio. --allow-write also lets it
-                       save what it proposed
+                       save what it proposed for routes and rules
   version, help
 
 Options
@@ -222,7 +222,9 @@ export async function main(argv, {
   // changed directly and read at the next start.
   // The config of a router that is running here, or null. What is asked of it goes through
   // askRouter, which first makes sure that what answers is that router.
-  const running = (loaded) => { try { accessFor(loaded, "owner"); return loaded; } catch { return null; } };
+  // A lock that isn't the router's own is said, never taken for "not running": the change would be
+  // written behind the back of a router that is there.
+  const running = (loaded) => { try { accessFor(loaded, "owner"); return loaded; } catch (e) { if (e?.distrusted) throw e; return null; } };
   const callRouter = (via, endpoint, payload) => askRouter(via, "owner", endpoint, payload, { timeoutMs: null });
 
   /** Makes one named change (add this destination, remove that route), says what it did, and returns the exit code. */
@@ -805,7 +807,10 @@ export async function main(argv, {
         const loaded = load({ warnings: false });
         let pass;
         try { pass = ticketFor(loaded); }
-        catch { throw new Error("Worker Bee isn't running with its console on this machine. Start it (bee-router, or bee-router service install), then run this again."); }
+        catch (e) {
+          if (e?.distrusted) throw e;
+          throw new Error("Worker Bee isn't running with its console on this machine. Start it (bee-router, or bee-router service install), then run this again.");
+        }
         // A lock can outlive its router. The pass is for the router that is there now, or for nobody.
         await checkRouter(loaded);
         // By number, not as "localhost": the console holds one loopback address, and under the name

@@ -676,6 +676,10 @@ export function review(raw, cfg, draft, env = () => undefined, { about = null, r
   const notes = report.warnings.filter((w) => !already.includes(w));
   const warnings = report.warnings;
   for (const name of references(draft.destinations).settings) if (!env(name)) warnings.push(`${name} is missing. Deliveries that need it will wait.`);
+  // What a second look at where things would now be sent turns up. Said first, wherever the change is read.
+  const second = [...disguises(raw, draft), ...borrowed(raw, draft, env)];
+  warnings.unshift(...second);
+  notes.unshift(...second);
   if (changes.some((c) => c.path[0] === "destinations")) {
     warnings.push("Destination changes also affect queued deliveries. Check addresses, programs and file paths.");
   }
@@ -696,6 +700,114 @@ export function review(raw, cfg, draft, env = () => undefined, { about = null, r
   return { next, changes, warnings, notes, summary: summarize(raw, draft, { renamed }), needs };
 }
 
+/** Every string in a destination that a change adds or alters, with where it is: [["destinations.docs.url", "https://…"], …]. */
+function alteredStrings(before, after, path, out = []) {
+  if (typeof after === "string") { if (after !== before) out.push([path, after]); }
+  else if (Array.isArray(after)) after.forEach((x, i) => alteredStrings(Array.isArray(before) ? before[i] : undefined, x, `${path}[${i}]`, out));
+  else if (object(after)) for (const [k, v] of Object.entries(after)) alteredStrings(object(before) ? before[k] : undefined, v, `${path}.${k}`, out);
+  return out;
+}
+
+// Marks that change the order text is shown in: what follows one can read as something it isn't.
+const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+// Marks that take no room at all: two names that read the same can differ by one.
+const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/;
+const ADDRESS = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
+// One word with letters of the usual alphabet and of one whose letters can look the same.
+const TWO_ALPHABETS = /(?=\p{L}*\p{Script=Latin})(?=\p{L}*[\p{Script=Cyrillic}\p{Script=Greek}])\p{L}+/gu;
+const codePoint = (ch) => `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+
+/**
+ * Text that isn't what it looks like, in what a change writes into a destination. A name can be
+ * spelled with letters of another alphabet that look the same as the usual ones, an address can
+ * start with the name of another place, and the review shows text as it is written. So where an
+ * address really leads is said in plain letters, and a word that only looks like a name is named.
+ */
+function disguises(raw, draft) {
+  const out = [];
+  const was = object(raw.destinations) ? raw.destinations : {};
+  for (const [name, d] of Object.entries(object(draft.destinations) ? draft.destinations : {})) {
+    for (const [where, text] of alteredStrings(was[name], d, `destinations.${name}`)) {
+      if (BIDI.test(text)) out.push(`${where}: it has marks that change the order text is shown in, so it may not say what it seems to.`);
+      if (UNSEEN.test(text)) out.push(`${where}: it has marks that can't be seen, so it may not be the name it seems to be.`);
+      for (const [address] of text.matchAll(ADDRESS)) {
+        let u;
+        try { u = new URL(address); } catch { continue; }
+        // What stands before an @ is a name to sign in with, and can be written to look like the
+        // place itself. Private values written as ${NAME} are what belongs there.
+        let login = `${u.username}${u.password}`;
+        try { login = decodeURIComponent(login); } catch {}
+        if (login.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, "")) out.push(`${where}: the address leads to ${u.hostname}. What stands before the @ in it is a name to sign in with, not the place it goes to.`);
+        if (/[^\x00-\x7F]/.test(address) && /(^|\.)xn--/.test(u.hostname)) out.push(`${where}: the address leads to ${u.hostname}. That is its name in plain letters. As written, it has letters of another alphabet, which can look the same as the usual ones.`);
+      }
+      // Outside an address there is no plain spelling to give, so the word itself is pointed at.
+      for (const [word] of text.replace(ADDRESS, " ").matchAll(TWO_ALPHABETS)) {
+        const odd = [...new Set([...word].filter((ch) => /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(ch)).map(codePoint))];
+        out.push(`${where}: "${word}" has letters of two alphabets in one word (${odd.join(", ")} ${odd.length > 1 ? "are" : "is"} not the usual letter${odd.length > 1 ? "s" : ""}), so it may not be the name it seems to be.`);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * A private value that a destination would start to use without having been given it for that:
+ * one from the environment Worker Bee was started in (which holds more than Worker Bee's own), or
+ * one that another destination uses. Either would go wherever the destination sends things.
+ * env.where(name) says where a value comes from: "environment", "file" or null.
+ */
+function borrowed(raw, draft, env) {
+  const out = [];
+  const was = object(raw.destinations) ? raw.destinations : {};
+  const now = object(draft.destinations) ? draft.destinations : {};
+  for (const [name, d] of Object.entries(now)) {
+    const before = has(was, name) ? references(was[name]).settings : new Set();
+    for (const setting of references(d).settings) {
+      if (before.has(setting) || !env(setting)) continue;
+      const others = Object.keys(was).filter((n) => n !== name && references(was[n]).settings.has(setting));
+      if (env.where?.(setting) === "environment" && !others.length) {
+        out.push(`${name} would use \${${setting}}, which nobody set for Worker Bee: it comes from the environment Worker Bee was started in. Its value would go wherever ${name} sends things.`);
+      } else if (others.length) {
+        out.push(`${name} would use \${${setting}}, the private value of ${andList(others)}. Its value would go wherever ${name} sends things.`);
+      }
+    }
+  }
+  return out;
+}
+
+const SORTING = ["minWords", "tagWindowWords", "fallback", "tags", "schedules", "places"];
+
+/**
+ * The parts of a change that are the owner's to save, whoever staged it: everything but how
+ * conversations are sorted. An agent that was let save (--allow-write) saves routes and rules by
+ * itself, with the quick buttons that name a route. Where things are sent (a destination), any
+ * program Worker Bee runs, and every other setting wait for the owner. Returns those settings by
+ * name, like ["destinations.drive"].
+ */
+export function ownersPart(raw, draft) {
+  const out = [];
+  const part = (x) => (object(x) ? x : {});
+  const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !same(a[k], b[k]));
+  for (const k of differing(part(raw), part(draft))) {
+    if (k === "routes" || k === "about") continue;
+    if (k === "rules") {
+      const a = part(raw.rules), b = part(draft.rules);
+      for (const r of differing(a, b)) {
+        if (SORTING.includes(r)) continue;
+        if (r !== "classifier") { out.push(`rules.${r}`); continue; }
+        // Which model it asks is a matter of sorting. Whether a program is asked at all, and which, is not.
+        for (const c of differing(part(a.classifier), part(b.classifier))) if (c !== "model") out.push(`rules.classifier.${c}`);
+      }
+    } else if (k === "destinations") {
+      for (const name of differing(part(raw.destinations), part(draft.destinations))) out.push(`destinations.${name}`);
+    } else if (k === "console") {
+      // The quick buttons follow a route that is renamed or removed.
+      for (const c of differing(part(raw.console), part(draft.console))) if (c !== "quick") out.push(`console.${c}`);
+    } else out.push(k);
+  }
+  return out;
+}
+
 /**
  * A named change, made and checked: what the console's forms, the command line and the MCP tools
  * all go through. Returns review()'s answer with { draft, name, secrets }: secrets are private
@@ -705,6 +817,7 @@ export function stage(action, raw, cfg, spec, env = () => undefined, options = {
   const made = draftFor(action, raw, cfg, spec, options);
   const secrets = made.secrets ?? {};
   const valueOf = (name) => (has(secrets, name) ? secrets[name] : env(name));
+  valueOf.where = (name) => (has(secrets, name) ? "file" : env.where?.(name) ?? null);
   return { ...review(raw, cfg, made.draft, valueOf, hintsOf(action, made)), draft: made.draft, name: made.name, secrets };
 }
 

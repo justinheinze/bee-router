@@ -129,7 +129,7 @@ Once Worker Bee is running, connect its built-in stdio MCP server to the user's 
 ```
 (On Windows, use `"command": "bee-router.cmd"` and a Windows path like `"C:\\Users\\you\\bee\\bee-router.json"`.)
 
-By default, MCP runs in **review mode**: every change is added to one staged proposal, and the user reviews and applies it in the Worker Bee console under **Settings → Advanced**. Only add `"--allow-write"` if the user explicitly asks for autonomous saves.
+By default, MCP runs in **review mode**: every change is added to one staged proposal, and the user reviews and applies it in the Worker Bee console under **Settings → Advanced**. Only add `"--allow-write"` if the user explicitly asks for autonomous saves. With it you save, by yourself, proposals that only change how conversations are sorted: routes, tags, schedules, places and the other rules. A proposal that adds or changes a destination stays the user's to apply in the console, and the tool's answer says so (`canApply: false`, with `forOwner` naming what waits for them).
 
 #### Available MCP tools
 - `worker_bee_get_config` — Read the setup and its `version`. `map` says in plain words what brings a conversation to each route and where each route delivers. Destinations show their type and the names of the private values they use, never a value.
@@ -142,7 +142,7 @@ By default, MCP runs in **review mode**: every change is added to one staged pro
 - `worker_bee_test_route` — Simulate a sample recording (transcript, summary, timestamp, location) against the staged proposal or active config to confirm routing works as requested before asking the user to approve.
 - `worker_bee_preview_config` — Low-level JSON path edits for advanced settings (`minWords`, `delivery`, `alerts`, `kinds`, etc.).
 - `worker_bee_schema` — Full JSON Schema for `bee-router.json`.
-- `worker_bee_apply_config` — Save the staged proposal, after the user has agreed (only enabled when started with `--allow-write`).
+- `worker_bee_apply_config` — Save the staged proposal, after the user has agreed, when it only changes routes and rules. One that changes a destination is refused and stays staged for the user (only enabled when started with `--allow-write`).
 - `worker_bee_test_destination` — Send one made-up item to a destination, for real. Ask the user first (only enabled when started with `--allow-write`).
 
 Every tool that stages a change answers with `summary` (the change in plain words: tell the user what it says), `warnings`, and `needs` (the names of the private values the change still lacks).

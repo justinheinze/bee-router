@@ -625,6 +625,10 @@ test("from the console: send everything one way for a while, or pause", async ()
     assert.throws(() => r.setOverride({ mode: "Hobby" }), /Hobby isn't one of your routes/);
     assert.throws(() => r.setOverride({ mode: "Work", minutes: 2 }), /from 5 minutes to 24 hours/);
     assert.throws(() => r.setOverride({ mode: "Work", until: s.clock.t - 1 }), /has to end in the future/);
+    // A day at most, whichever way the end is given.
+    assert.throws(() => r.setOverride({ mode: "skip", until: s.clock.t + 24 * 60 * MIN + 1 }), /from 5 minutes to 24 hours/);
+    assert.equal(r.setOverride({ mode: "Work", until: s.clock.t + 24 * 60 * MIN }).until, s.clock.t + 24 * 60 * MIN);
+    r.setOverride({ clear: true });
     assert.throws(() => r.setOverride({ mode: "Work", kind: "two words" }), /isn't a kind/);
 
     // One that ran out is no longer shown as on.

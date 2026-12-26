@@ -215,8 +215,8 @@ item again, and tune the rules: phrases, schedules, places and the numbers. Addi
 destination, a route or a private value takes the owner, and so does editing the whole file,
 deleting what was routed, and sending a real test. In the console,
 [unlock it](#unlock-it-to-make-changes) with `bee-router open`. In a terminal, run the command as
-the user Worker Bee runs as. An agent proposes and you approve, unless you start its server with
-`--allow-write`.
+the user Worker Bee runs as. An agent proposes and you approve. Started with `--allow-write`, it
+saves how conversations are sorted by itself, and still only proposes the rest.
 
 ## The config
 
@@ -866,8 +866,8 @@ Restart Worker Bee and open the console at that HTTPS address. Any device signed
 is the owner: it can change destinations and programs, and delete what was routed. Only enable
 this on a trusted host where Serve is the only root-owned proxy to the console. Worker Bee checks
 the login, HTTPS origin and root-owned loopback connection on every owner request. If it cannot
-verify the connection through `/proc/net/tcp`, a key is still required. Remove the two settings
-and restart to return to key-only access.
+verify the connection through `/proc/net/tcp` (`/proc/net/tcp6` when Serve comes in on `[::1]`),
+a key is still required. Remove the two settings and restart to return to key-only access.
 
 **Lock now** makes the page forget its key. So does closing or reloading it: the key is kept in
 the page's memory and nowhere else.
@@ -955,6 +955,13 @@ in words, `warnings`, and `needs`, the names of the private values the change st
 review the proposal in the console under **Settings → Advanced**, then apply it or dismiss it. The
 router keeps one proposal in memory for up to 30 minutes. Saving, reloading or restarting clears it.
 
+The review shows every changed setting as it is written, and says what the writing can hide. An
+address whose name is spelled with letters of another alphabet is also given in plain letters,
+which is where things would really go. So is an address that starts with the name of another place
+and an `@`. A word that mixes two alphabets, or has marks in it that can't be seen, is pointed
+out. A destination that would use a private value it was never given is named: one that another
+destination uses, or one from the environment Worker Bee was started in.
+
 **Private values never go through the agent.** It writes `${NAME}`, or leaves a preset's private
 questions unanswered, and tells you the names from `needs`. You set them under **Destinations** in
 the console, or with `bee-router secret set NAME`.
@@ -962,12 +969,20 @@ the console, or with `bee-router secret set NAME`.
 ### Let the agent save
 
 By default the agent cannot apply changes. Adding `--allow-write` to the server arguments enables
-two more tools. `worker_bee_apply_config` saves the staged proposal once you have agreed in the
-conversation. `worker_bee_test_destination` sends one made-up item to a destination, for real.
-Give this option only to agents you trust with the machine. It permits adding programs and
-redirecting recordings without approval in the console, and a program it adds can read whatever
-the machine holds, your private values included. Such an agent saves only what it staged itself:
-what a review-only agent has staged still waits for you. Keep credentials out of tool arguments.
+two more tools.
+
+`worker_bee_apply_config` saves a staged proposal once you have agreed in the conversation, when
+all it changes is how conversations are sorted: routes, phrases, schedules, places and the other
+rules. A proposal that adds or changes a destination, changes a program Worker Bee runs, or
+touches any other setting stays staged, and you save it in the console as before. A destination
+decides where your recordings go and can run a program, so it is never saved without you. The
+agent is told which kind it has staged.
+
+`worker_bee_test_destination` sends one made-up item to a destination you have set up, for real.
+
+Give this option only to agents you trust. Such an agent can move your conversations between the
+destinations you have, and set off a real delivery. It saves only what it staged itself: what a
+review-only agent has staged still waits for you. Keep credentials out of tool arguments.
 
 ## Commands
 
@@ -1041,7 +1056,8 @@ bee-router delete <key>       delete routed copies of an item. --dry-run,
 bee-router config-key         print a private 30-minute key that unlocks the
                               console
 bee-router mcp                serve setup tools to an AI agent on stdio.
-                              --allow-write also lets it save
+                              --allow-write also lets it save changes to
+                              routes and rules
 ```
 
 Everywhere: `--config <file>`, `--quiet`. For `run` and `once`: `--backfill` (first run only),
@@ -1092,9 +1108,13 @@ There are three levels:
 - **Owner calls** also take the header `X-Worker-Bee-Key` with a key from `bee-router config-key`. A key lasts 30 minutes, or until the router restarts.
 
 The interface listens on 127.0.0.1 and answers only to the names in `console.allowHosts`. It is for
-you, on your machine or a private network. Don't put it on the internet. Call it by that number
-when a call carries a key. The name `localhost` can also mean the other loopback address, and
-Worker Bee isn't the one listening there.
+you, on your machine or a private network. Don't put it on the internet.
+
+The name `localhost` leads to either of the machine's own two addresses, `127.0.0.1` and `[::1]`.
+Worker Bee takes both, so that no other program can answer under its name. If another program
+already had one of them when Worker Bee started, the log and the console say so, and so does an
+alert. Then open the console and call the interface by number, as `http://127.0.0.1:4747`, until
+that program is gone.
 
 ```sh
 curl -s http://127.0.0.1:4747/api/status
@@ -1138,8 +1158,8 @@ Activity holds titles and what was delivered where. Transcripts are only in `/ap
 | Call | What it does |
 |---|---|
 | `POST /api/try` | Where something would go: `text`, and optionally `at`, `place`, `type`. Sends nothing and asks no model |
-| `PUT /api/config` | Changes rule settings: `about`, `rules` (`tags`, `schedules`, `places`, `fallback`, `minWords`, `tagWindowWords`), `bee`, `delivery`, `alerts.afterMinutes`. Send `base`, the `version` you read, and a change made elsewhere since is refused with 409 |
-| `POST /api/override` | Pause, or send everything to one route for a while: `mode` (`"skip"` or a route), `minutes` or `until`, `kind`. `{"clear": true}` ends it |
+| `PUT /api/config` | Changes rule settings: `about`, `rules` (`tags`, `schedules`, `places`, `fallback`, `minWords`, `tagWindowWords`), `bee`, `delivery`, `alerts.afterMinutes`. A rule holds only the settings the config's schema knows. Send `base`, the `version` you read, and a change made elsewhere since is refused with 409 |
+| `POST /api/override` | Pause, or send everything to one route for a while, a day at most: `mode` (`"skip"` or a route), `minutes` or `until`, `kind`. `{"clear": true}` ends it |
 | `POST /api/resend` | Send a conversation again: `id`, `route`, `kind` |
 | `POST /api/retry` | Try a delivery that was set aside again: `destination`, `key` |
 | `POST /api/dismiss` | Dismiss a problem or a delivery that was set aside: `key` |
@@ -1223,6 +1243,8 @@ data/open-console.html               the pass "bee-router open" hands your brows
 ```
 
 Queued items hold transcripts. Keep the whole data folder private, including the lock and backup.
+The lock says where the commands send a key. A command refuses one that isn't Worker Bee's own: a
+lock that belongs to another user, or that is a link to another file.
 On macOS and Linux, Worker Bee creates the folder for you only (0700). On Windows, keep it inside your user profile folder.
 
 ## Before you point it at something

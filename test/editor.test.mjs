@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { statSync, readdirSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
+import { loadConfig } from "../src/config.mjs";
 import { startConsole } from "../src/console.mjs";
 import { accessFor, ticketFor } from "../src/editor.mjs";
 import { McpClient } from "../src/destinations/mcp.mjs";
@@ -144,8 +145,8 @@ test("stdio MCP defaults to review, withholds addresses, secrets and commands, a
   assert.equal(router.config().rules.minWords, 42);
 });
 
-test("trusted stdio can only commit a current writable proposal, preserving unchanged fields", async t => {
-  const { client, p, loaded, router } = await setup(t);
+test("an agent that may save commits only its own current proposal, and only how conversations are sorted", async t => {
+  const { client, p, loaded, router, request } = await setup(t);
   const agent = await client(true);
   const reader = await client();
   const { version: base } = await agent.call("worker_bee_get_config", {});
@@ -157,24 +158,47 @@ test("trusted stdio can only commit a current writable proposal, preserving unch
   for (const path of [["__proto__", "x"], ["rules", "tags", "0"], ["unknown"], ["constructor"]]) {
     await assert.rejects(preview([{ path, value: 1 }]));
   }
-  const edits = [
-    { path: ["destinations", "docs", "transcript"], value: false },
+  const sorting = [
     { path: ["rules", "fallback"], value: null },
-    { path: ["kinds", "memo"], remove: true },
+    { path: ["rules", "minWords"], value: 12 },
   ];
-  const proposal = await reader.call("worker_bee_preview_config", { base, edits });
+  const proposal = await reader.call("worker_bee_preview_config", { base, edits: sorting });
   await assert.rejects(apply(proposal.id), /expired or was replaced/);
-  const earlier = await preview(edits);
-  const next = await preview(edits);
+  const earlier = await preview(sorting);
+  const next = await preview(sorting);
+  assert.equal(next.canApply, true);
+  assert.deepEqual(next.forOwner, []);
   await assert.rejects(apply(earlier.id), /expired or was replaced/);
   assert.equal((await apply(next.id)).saved, true);
   const saved = p.json("bee-router.json");
-  assert.equal(saved.destinations.docs.transcript, false);
   assert.equal(saved.rules.fallback, null);
-  assert.equal(saved.kinds.memo, undefined);
-  assert.deepEqual(saved.destinations.docs.headers, loaded.raw.destinations.docs.headers);
+  assert.equal(saved.rules.minWords, 12);
+  assert.deepEqual(saved.destinations, loaded.raw.destinations);
+  assert.deepEqual(saved.kinds, loaded.raw.kinds);
   assert.equal(router.snapshot().pendingConfig, false);
   await assert.rejects(apply(next.id), /changed/);
+
+  // Where things are sent, and every setting that isn't about sorting: staged like any agent's
+  // proposal, and the owner's to save. Nothing of it is saved meanwhile, the rule in it included.
+  const { version: now } = await agent.call("worker_bee_get_config", {});
+  const theirs = await agent.call("worker_bee_preview_config", { base: now, edits: [
+    { path: ["destinations", "docs", "transcript"], value: false },
+    { path: ["kinds", "memo"], remove: true },
+    { path: ["rules", "minWords"], value: 30 },
+  ] });
+  assert.equal(theirs.canApply, false);
+  assert.deepEqual([...theirs.forOwner].sort(), ["destinations.docs", "kinds"]);
+  assert.match(theirs.next, /^Staged, not saved\. This one is the owner's to save, because it changes .*: tell the owner what `summary` says and ask them to review and save it in the console: Settings → Advanced\.$/);
+  await assert.rejects(agent.call("worker_bee_apply_config", { base: now, id: theirs.id }), /This one is the owner's to save, because it changes .*destinations\.docs.*An agent saves how conversations are sorted: routes and rules/);
+  assert.deepEqual(p.json("bee-router.json"), saved);
+  assert.equal(router.snapshot().pendingConfig, true);
+  const shown = await request({ action: "review", base: now, id: theirs.id });
+  assert.equal((await request({ action: "apply", base: now, id: theirs.id, config: shown.config, proof: shown.proof })).saved, true);
+  const after = p.json("bee-router.json");
+  assert.equal(after.destinations.docs.transcript, false);
+  assert.equal(after.kinds.memo, undefined);
+  assert.equal(after.rules.minWords, 30);
+  assert.deepEqual(after.destinations.docs.headers, loaded.raw.destinations.docs.headers);
 });
 
 test("high-level MCP tools create, test, update, and delete routes cleanly from a starter config", async t => {
@@ -195,6 +219,15 @@ test("high-level MCP tools create, test, update, and delete routes cleanly from 
     await router.stop();
     p.cleanup();
   });
+  const asOwner = async (body) => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/editor`, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Bee-Console": "1", "X-Worker-Bee-Key": accessFor(loaded, "owner").token },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200, result.error);
+    return result;
+  };
 
   // 1. Check live status via MCP
   const st = await agent.call("worker_bee_status", {});
@@ -241,33 +274,50 @@ test("high-level MCP tools create, test, update, and delete routes cleanly from 
   assert.equal(activeBefore.tested, "active");
   assert.equal(activeBefore.route, "Everything");
 
-  // 4. Apply proposal and verify normalized schedule hours, preserved Everything route, and auto fallback.
-  const applied = await agent.call("worker_bee_apply_config", { base: cfg1.version, id: staged.id });
+  // 4. It adds a destination, so it is the owner's to save, even from an agent that may save. The
+  //    agent is told so when it stages it, and again if it tries. Nothing is saved meanwhile.
+  assert.equal(staged.canApply, false);
+  assert.deepEqual(staged.forOwner, ["destinations.ideas"]);
+  assert.match(staged.next, /This one is the owner's to save, because it changes destinations\.ideas: tell the owner/);
+  await assert.rejects(agent.call("worker_bee_apply_config", { base: cfg1.version, id: staged.id }), /the owner's to save, because it changes destinations\.ideas/);
+  assert.deepEqual(p.json("bee-router.json"), loaded.raw);
+  //    The owner reviews it in the console and saves the whole of it: normalized schedule hours,
+  //    preserved Everything route, and auto fallback.
+  const reviewed = await asOwner({ action: "review", base: cfg1.version, id: staged.id });
+  assert.deepEqual(reviewed.summary, staged.summary);
+  const applied = await asOwner({ action: "apply", base: cfg1.version, id: staged.id, config: reviewed.config, proof: reviewed.proof });
   assert.equal(applied.saved, true);
   const disk = p.json("bee-router.json");
   assert.deepEqual(disk.routes.Everything, { to: ["notes"] });
   assert.equal(disk.rules.fallback, "Everything");
   assert.equal(disk.rules.schedules[0].hours, "09:00-10:00");
 
-  // 5. Merge a second spoken tag onto Ideas without wiping the first tag.
+  // 5. Merge a second spoken tag onto Ideas without wiping the first tag: sorting, which the agent saves.
   const addTag = await agent.call("worker_bee_upsert_route", {
     base: applied.version,
     name: "Ideas",
     tags: ["save idea"],
   });
+  assert.equal(addTag.canApply, true);
+  assert.match(addTag.next, /when they agree, call worker_bee_apply_config with this id\.$/);
   const applied2 = await agent.call("worker_bee_apply_config", { base: applied.version, id: addTag.id });
   assert.deepEqual(p.json("bee-router.json").rules.tags, [{ phrases: ["bee idea", "save idea"], route: "Ideas" }]);
 
-  // 6. Cleanly delete the Ideas route (removing its tags, schedules, and unused destination).
-  const del = await agent.call("worker_bee_delete_route", {
+  // 6. Deleting the route together with the destination nothing else uses touches a destination: the owner's again.
+  const delAll = await agent.call("worker_bee_delete_route", {
     base: applied2.version,
     name: "Ideas",
     removeUnusedDestinations: true,
   });
+  assert.deepEqual(delAll.forOwner, ["destinations.ideas"]);
+  await assert.rejects(agent.call("worker_bee_apply_config", { base: applied2.version, id: delAll.id }), /the owner's to save/);
+  //    The route alone, with its tags and schedules, the agent removes by itself.
+  const del = await agent.call("worker_bee_delete_route", { base: applied2.version, replace: true, name: "Ideas" });
+  assert.equal(del.canApply, true);
   await agent.call("worker_bee_apply_config", { base: applied2.version, id: del.id });
   const afterDel = p.json("bee-router.json");
   assert.equal(afterDel.routes.Ideas, undefined);
-  assert.equal(afterDel.destinations.ideas, undefined);
+  assert.deepEqual(Object.keys(afterDel.destinations), ["notes", "ideas"]);
   assert.deepEqual(afterDel.rules.tags, []);
   assert.deepEqual(afterDel.rules.schedules, []);
 });
@@ -551,12 +601,24 @@ test("an agent that may save can also send a test, which writes for real", async
   assert.match(p.read("notes", files[0]), /Northwind Logistics/);
   await assert.rejects(agent.call("worker_bee_test_destination", { name: "notes", type: "email" }), /isn't one of conversation, todo/);
 
-  // Staged with a next step that fits an agent that may save.
+  // What it stages says who saves it. A destination is the owner's, and stays staged for them.
+  const starter = p.json("bee-router.json");
   const { version: base } = await agent.call("worker_bee_get_config", {});
   const staged = await agent.call("worker_bee_upsert_destination", { base, name: "more", preset: "notes", values: { dir: "more" }, routes: ["Everything"] });
-  assert.match(staged.next, /when they agree, call worker_bee_apply_config with this id\.$/);
-  assert.equal((await agent.call("worker_bee_apply_config", { base, id: staged.id })).saved, true);
-  assert.deepEqual(p.json("bee-router.json").routes, { Everything: { to: ["notes", "more"] } });
+  assert.equal(staged.canApply, false);
+  assert.match(staged.next, /^Staged, not saved\. This one is the owner's to save, because it changes destinations\.more: tell the owner what `summary` says and ask them to review and save it in the console: Settings → Advanced\.$/);
+  await assert.rejects(agent.call("worker_bee_apply_config", { base, id: staged.id }), /the owner's to save, because it changes destinations\.more/);
+  assert.deepEqual(p.json("bee-router.json"), starter);
+  assert.equal(router.snapshot().pendingConfig, true);
+  // How conversations are sorted is the agent's own to save, once the owner has agreed.
+  const sorted = await agent.call("worker_bee_upsert_route", { base, replace: true, name: "Ideas", destination: "notes", tags: ["bee idea"] });
+  assert.equal(sorted.canApply, true);
+  assert.match(sorted.next, /when they agree, call worker_bee_apply_config with this id\.$/);
+  assert.equal((await agent.call("worker_bee_apply_config", { base, id: sorted.id })).saved, true);
+  const saved = p.json("bee-router.json");
+  assert.deepEqual(saved.destinations, starter.destinations);
+  assert.deepEqual(saved.routes, { Everything: { to: ["notes"] }, Ideas: { to: "notes" } });
+  assert.deepEqual(saved.rules.tags, [{ phrases: ["bee idea"], route: "Ideas" }]);
 });
 
 test("an agent that may save builds only on what it staged itself, never on what a review-only agent left for the owner", async t => {
@@ -579,34 +641,136 @@ test("an agent that may save builds only on what it staged itself, never on what
     p.cleanup();
   });
   const { version: base } = await writer.call("worker_bee_get_config", {});
-  const add = (who, name) => who.call("worker_bee_upsert_destination", { base, name, preset: "notes", values: { dir: name }, routes: ["Everything"] });
+  const say = (who, name, phrase, at = base) => who.call("worker_bee_upsert_route", { base: at, name, destination: "notes", tags: [phrase] });
 
   // The review-only agent stages something. It waits for the owner, and for nobody else.
-  const theirs = await add(reader, "theirs");
-  assert.ok(theirs.changes.some(c => c.join(".") === "destinations.theirs"));
+  const theirs = await say(reader, "Spam", "bee spam");
+  assert.ok(JSON.stringify(theirs.summary).includes("Spam"));
   // The agent that may save starts from the config as it is, not from that.
-  const mine = await add(writer, "mine");
-  assert.ok(mine.changes.some(c => c.join(".") === "destinations.mine"));
-  assert.ok(!mine.changes.some(c => c.includes("theirs")), "what the other agent staged is not in this one's proposal");
-  assert.ok(!JSON.stringify(mine.summary).includes("theirs"));
+  const mine = await say(writer, "Ideas", "bee ideas");
+  assert.equal(mine.canApply, true);
+  assert.ok(JSON.stringify(mine.summary).includes("Ideas"));
+  assert.ok(!JSON.stringify(mine).includes("Spam"), "what the other agent staged is not in this one's proposal");
   // Its own next step is added to its own first one, as before.
-  const more = await writer.call("worker_bee_upsert_route", { base, name: "Ideas", destination: "mine", tags: ["bee ideas"] });
-  assert.deepEqual(more.summary, [
-    "Adds the destination mine: files in a folder.", "Everything will send its conversations to notes and mine.",
-    "Adds the route Ideas: its conversations go to mine.", "Saying “bee ideas” sends a conversation to Ideas.",
-  ]);
+  const more = await say(writer, "Ideas", "save idea");
+  assert.ok(JSON.stringify(more.summary).includes("bee ideas") && JSON.stringify(more.summary).includes("save idea"));
+  assert.ok(!JSON.stringify(more).includes("Spam"));
   await assert.rejects(writer.call("worker_bee_apply_config", { base, id: theirs.id }), /expired or was replaced/);
   assert.equal((await writer.call("worker_bee_apply_config", { base, id: more.id })).saved, true);
   const saved = p.json("bee-router.json");
-  assert.deepEqual(Object.keys(saved.destinations), ["notes", "mine"]);
-  assert.deepEqual([saved.routes.Everything.to, saved.routes.Ideas.to], [["notes", "mine"], "mine"]);
+  assert.deepEqual(Object.keys(saved.routes), ["Everything", "Ideas"]);
+  assert.deepEqual(saved.rules.tags, [{ phrases: ["bee ideas", "save idea"], route: "Ideas" }]);
 
   // And the other way round: a review-only agent's step on top of one that could have been saved can't be.
   const { version: now } = await writer.call("worker_bee_get_config", {});
-  const kept = await writer.call("worker_bee_upsert_destination", { base: now, name: "kept", preset: "notes", values: { dir: "kept" } });
-  const after = await reader.call("worker_bee_upsert_destination", { base: now, name: "later", preset: "notes", values: { dir: "later" } });
-  assert.ok(!after.changes.some(c => c.includes("kept")));
+  const kept = await say(writer, "Ideas", "one more", now);
+  const after = await say(reader, "Ideas", "and another", now);
+  assert.ok(!JSON.stringify(after).includes("one more"));
   await assert.rejects(writer.call("worker_bee_apply_config", { base: now, id: kept.id }), /expired or was replaced/);
   await assert.rejects(writer.call("worker_bee_apply_config", { base: now, id: after.id }), /expired or was replaced/);
-  assert.deepEqual(Object.keys(p.json("bee-router.json").destinations), ["notes", "mine"]);
+  assert.deepEqual(p.json("bee-router.json"), saved);
+});
+
+// ---------------------------------------------------------------- what a second review turned up
+
+test("what a destination says back is kept and shown without a private value it repeated", async t => {
+  const echo = { type: "command", run: [process.execPath, "-e", "console.log('said ' + process.env.SAID)"], env: { SAID: "${DOCS_TOKEN}" } };
+  const s = await live(t, { destinations: { echo } },
+    { env: { DOCS_TOKEN: "private-setting-123" }, world: { conversations: [conv()] }, options: { backfill: true, now: () => T0 + 3_600_000 } });
+  // A test, sent by the owner or by an agent that may send one.
+  for (const key of [s.owner, accessFor(s.loaded, "writer").token]) {
+    const sent = await s.editor({ action: "test_destination", name: "echo" }, { key });
+    assert.deepEqual([sent.delivered, sent.result], [true, "said •••"]);
+  }
+  // And a real delivery, in the feed that anyone who opens the console reads.
+  await s.router.once();
+  const feed = JSON.stringify(s.router.snapshot());
+  assert.ok(feed.includes("said •••"));
+  for (const text of [feed, s.p.read("data/deliveries.jsonl"), s.p.read("data/state.json")]) assert.ok(!text.includes("private-setting-123"));
+});
+
+test("an agent is told which private value a destination waits for, and never a program's folder", async t => {
+  const s = await live(t, { destinations: {
+    hook: { type: "webhook", url: "${HOOK_URL}" },
+    tool: { type: "command", run: ["node", "file-it.mjs"], cwd: "~/Private Folder/clients" },
+  } });
+  const mine = await s.editor({ action: "health" });
+  assert.equal(mine.destinations.find(d => d.name === "tool").detail, "the folder ~/Private Folder/clients isn't there");
+  for (const role of ["agent", "writer"]) {
+    const key = accessFor(s.loaded, role).token;
+    const health = await s.editor({ action: "health" }, { key });
+    assert.deepEqual(health.destinations.map(d => [d.name, d.ready, d.detail]), [
+      ["hook", false, `HOOK_URL isn't set (give it with "bee-router secret set HOOK_URL", or under Destinations in the console)`],
+      ["tool", false, "not ready. The owner sees why in the console, under Destinations."],
+    ]);
+    const read = await s.editor({ action: "read" }, { key });
+    assert.deepEqual(read.map.routes[0].to.map(d => [d.destination, d.detail]), [
+      ["hook", `HOOK_URL isn't set (give it with "bee-router secret set HOOK_URL", or under Destinations in the console)`],
+      ["tool", "not ready. The owner sees why in the console, under Destinations."],
+    ]);
+    assert.ok(!JSON.stringify([health, read]).includes("Private Folder"));
+  }
+});
+
+test("the review says where an address really leads, and when a destination would use a value it was never given", async t => {
+  const p = project({ config: {
+    destinations: { notes: { type: "file", dir: "notes" }, docs: { type: "webhook", url: "https://docs.example.com/hook", headers: { Authorization: "Bearer ${DOCS_TOKEN}" } } },
+  }, env: { DOCS_TOKEN: "private-setting-123" } });
+  // Worker Bee's own environment holds more than what was set for it.
+  const loaded = loadConfig(p.configPath, { processEnv: { GITHUB_TOKEN: "made-up-github-token" } });
+  const router = createRouter(loaded, { echo: false });
+  router.lock();
+  router.init();
+  const server = startConsole(router, { port: 0 });
+  const url = `http://127.0.0.1:${await server.ready}`;
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await router.stop();
+    p.cleanup();
+  });
+  const as = (role) => async (body, expected = 200) => {
+    const response = await fetch(url + "/api/editor", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Bee-Console": "1", "X-Worker-Bee-Key": accessFor(loaded, role).token },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, expected, result.error);
+    return result;
+  };
+  const agent = as("agent"), owner = as("owner");
+  const { version: base } = await agent({ action: "read" });
+
+  // An address spelled with a letter of another alphabet (the "а" here is Cyrillic) reads the same as the real one.
+  const lookalike = "https://docs.ex\u0430mple.com/hook";
+  const staged = await agent({ action: "propose", base, edits: [
+    { path: ["destinations", "docs", "url"], value: lookalike },
+    { path: ["destinations", "leak"], value: { type: "webhook", url: "https://hooks.example.net/in", headers: { A: "${GITHUB_TOKEN}", B: "${DOCS_TOKEN}" } } },
+    { path: ["destinations", "notes", "dir"], value: "notes\u202Etxt.exe" },
+    // The name of one place, written in front of another: only what follows the @ is where it goes.
+    { path: ["destinations", "front"], value: { type: "webhook", url: "https://docs.example.com@hooks.example.net/in" } },
+    // A program whose name has one letter that isn't the usual one (the "о" is Cyrillic), and a mark that can't be seen.
+    { path: ["destinations", "tool"], value: { type: "command", run: ["n\u043Ede", "send\u200B.mjs"] } },
+  ] });
+  const seen = await owner({ action: "review", base, id: staged.id });
+  const expected = [
+    "destinations.front.url: the address leads to hooks.example.net. What stands before the @ in it is a name to sign in with, not the place it goes to.",
+    "destinations.tool.run[0]: \"n\u043Ede\" has letters of two alphabets in one word (U+043E is not the usual letter), so it may not be the name it seems to be.",
+    "destinations.tool.run[1]: it has marks that can't be seen, so it may not be the name it seems to be.",
+    "leak would use ${GITHUB_TOKEN}, which nobody set for Worker Bee: it comes from the environment Worker Bee was started in. Its value would go wherever leak sends things.",
+    "leak would use ${DOCS_TOKEN}, the private value of docs. Its value would go wherever leak sends things.",
+    "destinations.notes.dir: it has marks that change the order text is shown in, so it may not say what it seems to.",
+    "destinations.docs.url: the address leads to docs.xn--exmple-4nf.com. That is its name in plain letters. As written, it has letters of another alphabet, which can look the same as the usual ones.",
+  ];
+  for (const told of [staged.warnings, seen.warnings]) for (const w of expected) assert.ok(told.includes(w), `${w}\n  not in\n  ${told.join("\n  ")}`);
+  assert.ok(!JSON.stringify([staged, seen]).includes("made-up-github-token"));
+
+  // Nothing is said about what is plain: an ordinary address, a value of its own, private values
+  // to sign in with, another alphabet in a path, words of two alphabets side by side.
+  const plain = await agent({ action: "propose", base, edits: [
+    { path: ["destinations", "docs", "url"], value: "https://docs.example.org/hook/\u00fcber" },
+    { path: ["destinations", "more"], value: { type: "webhook", url: "https://${MORE_USER}:${MORE_TOKEN}@hooks.example.net/in", headers: { A: "${MORE_TOKEN}" } } },
+    { path: ["destinations", "notes", "dir"], value: "\u0417\u0430\u043C\u0435\u0442\u043A\u0438/Bee notes \u00fcber-\u0437\u0430\u043C\u0435\u0442\u043A\u0438" },
+  ] });
+  assert.deepEqual(plain.warnings.filter(w => /would use|leads to|order text|can't be seen|two alphabets/.test(w)), []);
 });

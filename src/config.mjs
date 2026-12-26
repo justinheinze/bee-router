@@ -12,6 +12,7 @@ import { TYPE_NAMES } from "./items.mjs";
 import { NOTHING, DAYS, routesFor } from "./rules.mjs";
 import { expandHome } from "./proc.mjs";
 import { adapterFor, ADAPTER_TYPES } from "./destinations/index.mjs";
+import { schema, check } from "./schema.mjs";
 
 export const CONFIG_NAME = "bee-router.json";
 
@@ -350,5 +351,13 @@ export function applyPatch(raw, patch) {
   }
   const cfg = normalize(next);
   validate(cfg);
+  // Nothing the file's schema doesn't know comes in this way. A stray key in a rule would be kept,
+  // and every later change that is checked whole (a new destination, an agent's proposal) would
+  // then be refused for it. What was already in the file by hand is left as it was, wherever in
+  // its list the entry now stands.
+  const anywhere = (e) => e.replace(/\[\d+\]/g, "[]");
+  const before = new Set(check(raw, schema).map(anywhere));
+  const fresh = check(next, schema).filter((e) => !before.has(anywhere(e)));
+  if (fresh.length) throw new Error(fresh.slice(0, 6).join("\n"));
   return { raw: next, cfg };
 }

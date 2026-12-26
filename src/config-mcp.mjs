@@ -17,7 +17,7 @@ const INSTRUCTIONS = [
   "Worker Bee sorts what a Bee wearable records into routes, and delivers each route to its destinations (a folder of notes, a webhook, a program, an MCP tool, Hermes Agent).",
   "Start with worker_bee_get_config: its `map` says in plain words what brings a conversation to each route and where each route delivers. worker_bee_status says what is set up and what is waiting.",
   "To add somewhere to send things: worker_bee_destination_presets, then worker_bee_upsert_destination (prefer a preset). To sort conversations: worker_bee_upsert_route. Then check your work with worker_bee_test_route.",
-  "Nothing you do is saved by itself. Each change is added to one staged proposal, and the owner reviews and saves it in the console under Settings → Advanced (the console is the page Worker Bee serves, http://localhost:4747 unless they moved it). If this server was started with --allow-write, worker_bee_apply_config saves the proposal once the owner has agreed in the conversation.",
+  "Nothing you do is saved by itself. Each change is added to one staged proposal, and the owner reviews and saves it in the console under Settings → Advanced (the console is the page Worker Bee serves, http://localhost:4747 unless they moved it). If this server was started with --allow-write, worker_bee_apply_config saves a proposal that only changes how conversations are sorted (routes and rules), once the owner has agreed in the conversation. A change to a destination or to anything else stays the owner's to save in the console: the tool's answer says which it is.",
   "Never ask for, repeat or pass a password, token, or private address. Write ${NAME} where one is needed, or leave a preset's private fields out. The result's `needs` lists the names still missing: tell the owner to set them in the console under Destinations, or with `bee-router secret set NAME` in a terminal.",
 ].join("\n");
 const edit = fields({
@@ -141,7 +141,7 @@ function tools(write) {
   ];
   if (write) tools.push({
     name: "worker_bee_apply_config",
-    description: "Apply the exact preview after user approval. Changes routing immediately and can run programs. Pass the same base and the returned proposal id.",
+    description: "Save the staged proposal after the owner has agreed to it. For proposals that only change how conversations are sorted: routes, tags, schedules, places and the other rules. One that changes a destination, a program Worker Bee runs or any other setting is refused, and stays staged for the owner to save in the console. Routing changes at once. Pass the same base and the proposal's id.",
     inputSchema: fields({ base, id: { type: "string", minLength: 1 } }),
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   }, {
@@ -181,9 +181,10 @@ async function call(loaded, write, name, args) {
   const data = await askRouter(loaded, write ? "writer" : "agent", "/api/editor", payload);
   // What to do with a staged proposal, said where the agent will read it.
   if (data.saved === false && data.id) {
-    data.next = (write
-      ? "Staged, not saved. Tell the owner what `summary` says; when they agree, call worker_bee_apply_config with this id."
-      : "Staged, not saved. Tell the owner what `summary` says and ask them to review and save it in the console: Settings → Advanced.")
+    const inConsole = "tell the owner what `summary` says and ask them to review and save it in the console: Settings → Advanced.";
+    data.next = (!write ? `Staged, not saved. T${inConsole.slice(1)}`
+      : data.forOwner?.length ? `Staged, not saved. This one is the owner's to save, because it changes ${data.forOwner.join(", ")}: ${inConsole}`
+        : "Staged, not saved. Tell the owner what `summary` says; when they agree, call worker_bee_apply_config with this id.")
       + (data.needs?.length ? ` It also needs ${data.needs.join(", ")}: the owner sets ${data.needs.length > 1 ? "them" : "it"} in the console under Destinations, or with \`bee-router secret set NAME\`. Never ask for the value${data.needs.length > 1 ? "s" : ""}.` : "");
   }
   return data;

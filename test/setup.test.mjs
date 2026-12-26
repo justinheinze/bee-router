@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { statSync, symlinkSync, lstatSync } from "node:fs";
 import {
   catalog, settingName, upsertDestination, removeDestination, upsertRoute, removeRoute,
-  review, stage, summarize, overview, tryRoute, DESTINATION_TYPES,
+  review, stage, summarize, overview, tryRoute, ownersPart, DESTINATION_TYPES,
 } from "../src/setup.mjs";
 import { normalize, inspect, saveSettings, settingsFrom } from "../src/config.mjs";
 import { schema, check } from "../src/schema.mjs";
@@ -281,6 +281,46 @@ test("a change is checked the way the config is, and what it can't touch stays u
     assert.throws(() => review(raw, cfg, { ...raw, ...change }), /on disk and restart Worker Bee/);
   }
   assert.throws(() => review(raw, cfg, []), /JSON object/);
+});
+
+test("what an agent that may save saves by itself is how conversations are sorted, and nothing else", () => {
+  const raw = sampleRaw();
+  const draft = (change) => { const d = structuredClone(raw); change(d); return d; };
+  assert.deepEqual(ownersPart(raw, raw), []);
+  // Sorting: routes, the rules, the classifier's model, the words about you, the quick buttons that name a route.
+  assert.deepEqual(ownersPart(raw, draft((d) => {
+    d.routes.Ideas = { to: "docs" };
+    delete d.routes.Personal;
+    d.rules.tags = [{ phrases: ["bee idea"], route: "Ideas" }];
+    d.rules.schedules = [];
+    d.rules.places = [];
+    d.rules.fallback = "Ideas";
+    d.rules.minWords = 5;
+    d.rules.tagWindowWords = 20;
+    d.rules.classifier = { ...d.rules.classifier, model: "opus" };
+    d.about = "Someone else.";
+    d.console = { quick: [{ label: "Ideas", route: "Ideas" }] };
+  })), []);
+  // Where things are sent, what Worker Bee runs, and every other setting: the owner's, each by name.
+  assert.deepEqual(ownersPart(raw, draft((d) => {
+    d.destinations.docs.url = "https://elsewhere.example.com";
+    d.destinations.more = { type: "file", dir: "more" };
+    delete d.destinations.agent;
+    d.rules.classifier = { type: "command", run: ["x"], model: "opus" };
+    d.rules.tags = [];
+    d.kinds.extra = { label: "Extra" };
+    d.alerts = { to: "docs" };
+    d.delivery = { maxAttempts: 9 };
+    d.bee = { pollSeconds: 30 };
+    d.timeZone = "Europe/Berlin";
+    d.console = { url: "https://elsewhere.example.com", quick: [] };
+    d.dataDir = "/tmp/x";
+  })), ["timeZone", "destinations.docs", "destinations.agent", "destinations.more", "kinds", "rules.classifier.type", "rules.classifier.run",
+    "alerts", "delivery", "bee", "console.url", "dataDir"]);
+  // A config that never wrote its routes or rules down: adding them is sorting, turning a classifier on is not.
+  const bare = starter();
+  assert.deepEqual(ownersPart(bare, { ...bare, routes: { Ideas: { to: "notes" } }, rules: { tags: [{ phrases: ["bee idea"], route: "Ideas" }] } }), []);
+  assert.deepEqual(ownersPart(bare, { ...bare, rules: { classifier: { type: "claude-cli", model: "sonnet" } } }), ["rules.classifier.type"]);
 });
 
 test("a change's notes are about the change, not about what was already so", () => {

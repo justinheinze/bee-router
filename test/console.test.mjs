@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { createServer } from "node:http";
+import { createServer as listener } from "node:net";
 import { createHmac } from "node:crypto";
 import { readdirSync, existsSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
@@ -15,11 +16,11 @@ const MIN = 60_000;
 const ENV = { DOCS_URL_PATH: "macros-s-AKfy-deployment-id-123456", DOCS_TOKEN: "tok-1234567890", AGENT_TOKEN: "agent-bearer-777777", PAGER_KEY: "pager-key-55555555" };
 
 /** One request, with any headers at all (fetch won't let a test set Host or Origin). */
-function call(port, { method = "GET", path = "/", headers = {}, body = null } = {}) {
+function call(port, { method = "GET", path = "/", headers = {}, body = null, host = "127.0.0.1" } = {}) {
   return new Promise((resolve, reject) => {
     const data = body == null ? null : typeof body === "string" ? body : JSON.stringify(body);
     const req = request({
-      host: "127.0.0.1", port, method, path,
+      host, port, method, path,
       headers: { ...(data != null ? { "Content-Length": Buffer.byteLength(data) } : {}), ...headers },
     }, (res) => {
       const chunks = [];
@@ -608,5 +609,98 @@ test("the console shows a command that it is the router whose lock the command r
       assert.equal((await write(port, "/api/hello", { nonce }, { headers: { Origin: "https://elsewhere.example" } })).status, 403);
       assert.equal((await call(port, { path: "/api/hello" })).status, 404);
     } finally { server.closeAllConnections(); server.close(); }
+  } finally { await s.cleanup(); }
+});
+
+/** Whether this machine has the second of its own addresses at all. */
+const hasSecondLoopback = () => new Promise((resolve) => {
+  const s = listener();
+  s.once("error", () => resolve(false));
+  s.listen(0, "::1", () => s.close(() => resolve(true)));
+});
+
+test("the console takes both of this machine's own addresses, and says so when another program has one of them", async (t) => {
+  if (!(await hasSecondLoopback())) return t.skip("this machine has no [::1]");
+  const s = await setup();
+  const squatter = listener((socket) => socket.destroy());
+  let second = null;
+  try {
+    // "localhost" leads to either address. The same console answers on both, to its own names only.
+    const there = await fetch(`http://[::1]:${s.port}/api/status`);
+    assert.equal(there.status, 200);
+    assert.deepEqual((await there.json()).status.problems, []);
+    assert.ok(s.router.LOG.some((l) => l.endsWith(`console at http://localhost:${s.port}`)));
+    assert.ok(!s.router.LOG.some((l) => l.includes("another program")));
+
+    // Another program that was there first keeps its address. The owner is told, and sent to the number.
+    await new Promise((r) => squatter.listen(0, "::1", r));
+    const taken = squatter.address().port;
+    second = startConsole(s.router, { port: taken });
+    assert.equal(await second.ready, taken);
+    assert.ok(s.router.LOG.some((l) => l.endsWith(`another program is listening on [::1]:${taken}, where the name "localhost" can also lead. Open the console as http://127.0.0.1:${taken}`)));
+    assert.ok(s.router.LOG.some((l) => l.endsWith(`console at http://127.0.0.1:${taken}`)));
+    const [problem] = s.router.snapshot().status.problems;
+    assert.equal(problem.title, `another program answers as localhost:${taken}`);
+    assert.equal((await fetch(`http://127.0.0.1:${taken}/api/status`)).status, 200);
+
+    // Closing the console lets go of both addresses.
+    second.closeAllConnections();
+    await new Promise((r) => second.close(r));
+    second = null;
+    s.server.closeAllConnections();
+    await new Promise((r) => s.server.close(r));
+    await assert.rejects(fetch(`http://[::1]:${s.port}/api/status`));
+    await assert.rejects(fetch(`http://127.0.0.1:${s.port}/api/status`));
+  } finally {
+    if (second) { second.closeAllConnections(); await new Promise((r) => second.close(r)); }
+    await new Promise((r) => squatter.close(r));
+    await s.cleanup().catch(() => {});
+  }
+});
+
+test("the Tailscale Serve owner is known on either of this machine's own addresses", async (t) => {
+  if (!(await hasSecondLoopback())) return t.skip("this machine has no [::1]");
+  const s = await setup();
+  t.after(s.cleanup);
+  s.router.lock();
+  const host = "box.example.ts.net:4747", login = "alice@example.com";
+  const headers = { Host: host, Origin: "https://" + host, "Tailscale-User-Login": login, "Content-Type": "application/json", "X-Bee-Console": "1" };
+  // How Linux writes each address in the table of that address's connections.
+  const written = { "/proc/net/tcp": "0100007F", "/proc/net/tcp6": "00000000000000000000000001000000" };
+  const asked = [];
+  let uid = 0;
+  const readTCP = async (socket, table) => {
+    asked.push(table);
+    const address = (port) => `${written[table]}:${port.toString(16).toUpperCase().padStart(4, "0")}`;
+    return `  1: ${address(socket.remotePort)} ${address(socket.localPort)} 01 0:0 00:0 0 ${uid} 0 123`;
+  };
+  const server = startConsole(s.router, { port: 0, allowHosts: [host] }, { host, login, readTCP });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const port = await server.ready;
+  const read = (via) => call(port, { host: via, method: "POST", path: "/api/editor", body: { action: "read" }, headers });
+  // Serve that was pointed at "localhost" may come in on either address: the same owner on both.
+  assert.equal((await read("127.0.0.1")).status, 200);
+  assert.equal((await read("::1")).status, 200);
+  assert.deepEqual(asked, ["/proc/net/tcp", "/proc/net/tcp6"]);
+  // On each, only when the other end of the connection is the root-owned proxy.
+  uid = 1000;
+  assert.equal((await read("::1")).status, 401);
+  // What one table says doesn't pass for the other address.
+  uid = 0;
+  written["/proc/net/tcp6"] = written["/proc/net/tcp"];
+  assert.equal((await read("::1")).status, 401);
+});
+
+test("a rule saved from the page holds only what a rule can hold, so that a later change is never refused for it", async () => {
+  const s = await setup();
+  try {
+    const { rules } = (await call(s.port, { path: "/api/config" })).json;
+    const stray = await write(s.port, "/api/config", { rules: { tags: [...rules.tags, { phrases: ["bee stray"], route: "Work", surprise: 1 }] } }, { method: "PUT" });
+    assert.equal(stray.status, 400);
+    assert.match(stray.json.error, /^rules\.tags\[\d+\]\.surprise: isn't a setting here$/);
+    assert.deepEqual(s.p.json("bee-router.json").rules.tags, sampleRaw().rules.tags);
+    // What the page's own forms send is taken as before.
+    const fine = await write(s.port, "/api/config", { rules: { tags: [...rules.tags, { phrases: ["bee fine"], route: "Work", kind: "memo" }] } }, { method: "PUT" });
+    assert.equal(fine.status, 200);
   } finally { await s.cleanup(); }
 });

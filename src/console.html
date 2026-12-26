@@ -676,7 +676,7 @@
           <p>Add Worker Bee to Claude Code, Cursor, Codex or any other agent that takes MCP servers, on the computer Worker Bee runs on. The agent can read your setup, try a sentence against your rules and propose changes. Nothing it proposes is used until you approve it under <a href="#settings/advanced">Advanced</a>.</p>
           <pre id="agentSetup"></pre>
           <div class="actions start"><button type="button" data-act="copy" data-from="agentSetup">Copy</button><span class="msg" id="agentPath"></span></div>
-          <p class="hint">Add <code>"--allow-write"</code> to the arguments only for an agent you trust to save changes without asking you. Tokens and other private values never go through an agent: you set them under <a href="#destinations">Destinations</a>.</p>
+          <p class="hint">Add <code>"--allow-write"</code> to the arguments only for an agent you trust to change how conversations are sorted without asking you: routes, tags, schedules and places. A destination it adds or changes still waits for you under <a href="#settings/advanced">Advanced</a>. Tokens and other private values never go through an agent: you set them under <a href="#destinations">Destinations</a>.</p>
           <p class="hint" data-doc-line hidden><a data-doc="agents.html" target="_blank" rel="noopener noreferrer">What its tools do</a>, and what to ask it for. Handing an agent the whole job on a new machine? Point it at <a data-doc="llms.txt" target="_blank" rel="noopener noreferrer">the guide written for agents</a>.</p>
         </section>
         <section class="card pad how">

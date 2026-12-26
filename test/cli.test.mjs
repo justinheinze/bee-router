@@ -8,6 +8,7 @@ import { statSync, existsSync, readdirSync, symlinkSync } from "node:fs";
 import { main, parseArgs } from "../src/cli.mjs";
 import { createRouter } from "../src/router.mjs";
 import { startConsole } from "../src/console.mjs";
+import { McpClient } from "../src/destinations/mcp.mjs";
 import { VERSION } from "../src/version.mjs";
 import { conv, sampleRaw, receiver, held, project, until, sleep, tmp, BIN, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "../test-support/helpers.mjs";
 
@@ -829,6 +830,55 @@ test("a lock that outlived its router: whatever sits on its port is sent no key 
     assert.ok(!p.read(".env").includes(secret));
   } finally {
     if (listening) await other.close();
+    p.cleanup();
+  }
+});
+
+test("a lock that isn't Worker Bee's own is not believed: nothing goes where it points, and nothing is saved behind a router's back", { skip: process.platform === "win32" }, async () => {
+  const p = project({ config: { destinations: { hook: { type: "webhook", url: "${HOOK_URL}" } } } });
+  // Whoever put the lock there would like the key, the pass and the value.
+  const other = await receiver(() => ({ body: { proof: "made-up", saved: true, names: ["HOOK_URL"], summary: ["Done."], settings: [] } }));
+  mkdirSync(join(p.dir, "data"), { recursive: true });
+  const lock = join(p.dir, "data", "router.lock"), elsewhere = join(p.dir, "elsewhere.json");
+  const text = JSON.stringify({ pid: process.pid, since: new Date().toISOString(), editor: { key: "k".repeat(43), host: "127.0.0.1", port: other.port, path: p.configPath } });
+  // A lock another user put there is theirs. Nobody but root can make one that isn't, so the test says who is asking instead.
+  const me = process.getuid;
+  const plant = {
+    "it belongs to another user": () => { writeFileSync(lock, text, { mode: 0o600 }); process.getuid = () => me() + 1; },
+    "it is a link to a file somewhere else": () => { process.getuid = me; rmSync(lock, { force: true }); writeFileSync(elsewhere, text, { mode: 0o600 }); symlinkSync(elsewhere, lock); },
+  };
+  const run = (args, options) => cli([...args, "--config", p.configPath], options);
+  const secret = "made-up-private-value-123";
+  const before = p.read("bee-router.json");
+  const bridge = new McpClient(process.execPath, [BIN, "mcp", "--config", p.configPath, "--allow-write"]);
+  try {
+    await bridge.open(5000);
+    for (const [how, put] of Object.entries(plant)) {
+      put();
+      const asked = [
+        [["secret", "set", "HOOK_URL"], { input: async () => secret }],
+        [["route", "add", "Hooked", "--to", "hook", "--say", "bee hook"]],
+        [["destination", "test", "hook"]],
+        [["open"], { launch: async () => true }],
+        [["config-key"]],
+      ];
+      for (const [args, options] of asked) {
+        const r = await run(args, options);
+        assert.equal(r.code, 1, `${args.join(" ")}, when ${how}`);
+        assert.match(r.err, /router\.lock isn't Worker Bee's own lock: it belongs to another user, or it is a link to another file\. It says where a key would be sent, so nothing was sent and nothing was saved\./, how);
+        assert.equal(r.out, "");
+      }
+    }
+    // The agents' bridge reads the same lock (a link, by now), and is told the same.
+    await assert.rejects(bridge.call("worker_bee_get_config", {}), /isn't Worker Bee's own lock/);
+    assert.deepEqual(other.requests, []);
+    assert.ok(!p.read(".env").includes(secret));
+    assert.equal(p.read("bee-router.json"), before);
+    assert.equal(existsSync(join(p.dir, "data", "open-console.html")), false);
+  } finally {
+    process.getuid = me;
+    await bridge.close();
+    await other.close();
     p.cleanup();
   }
 });

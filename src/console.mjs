@@ -4,6 +4,8 @@
 // It has no sign-in, so it listens on this machine only (127.0.0.1) unless console.host says
 // otherwise; reach it from elsewhere over a private network (Tailscale, an SSH tunnel).
 //
+//   - It takes both of this machine's own addresses, 127.0.0.1 and [::1]: the name "localhost"
+//     leads to either, and what the console doesn't hold another program could answer on.
 //   - The Host header must be the console's own, which stops DNS rebinding.
 //   - A change needs the X-Bee-Console header and a JSON body, which a page on another site can't
 //     send without the browser first asking, and the console never answers that question with yes.
@@ -44,18 +46,28 @@ const csp = (nonce) => [
   "frame-ancestors 'none'",
 ].join("; ");
 
+// This machine's own two addresses, with where Linux lists the connections of each and how it
+// writes the address there.
+const LOOPBACK = {
+  "127.0.0.1": { other: "::1", table: "/proc/net/tcp", written: "0100007F" },
+  "::1": { other: "127.0.0.1", table: "/proc/net/tcp6", written: "00000000000000000000000001000000" },
+};
+
 // Serve strips client-supplied identity headers. On a shared machine a local process could
 // still connect directly and forge them. Check the connecting side of the loopback TCP pair
 // for the root-owned proxy on Linux. If we can't verify it, keep requiring a key.
-async function fromServe(req, { host, login, readTCP = () => readFile("/proc/net/tcp", "utf8") }) {
+// Serve reaches the console on whichever of the two loopback addresses it was pointed at
+// ("localhost" can be either), so the pair is looked for in that address's own table.
+async function fromServe(req, { host, login, readTCP = (socket, table) => readFile(table, "utf8") }) {
   const { socket, headers } = req;
+  const own = Object.hasOwn(LOOPBACK, socket.localAddress) ? LOOPBACK[socket.localAddress] : null;
   if (!login || !host || !/^[a-z0-9.-]+\.ts\.net(:\d+)?$/.test(host) ||
       headers.host !== host || headers["tailscale-user-login"] !== login ||
-      socket.localAddress !== "127.0.0.1" || socket.remoteAddress !== "127.0.0.1") return false;
-  const address = port => "0100007F:" + port.toString(16).toUpperCase().padStart(4, "0");
+      !own || socket.remoteAddress !== socket.localAddress) return false;
+  const address = port => `${own.written}:` + port.toString(16).toUpperCase().padStart(4, "0");
   const peer = address(socket.remotePort), local = address(socket.localPort);
   try {
-    return (await readTCP(socket)).split("\n").some(line => {
+    return (await readTCP(socket, own.table)).split("\n").some(line => {
       const fields = line.trim().split(/\s+/);
       return fields[1] === peer && fields[2] === local && fields[3] === "01" && fields[7] === "0";
     });
@@ -74,7 +86,7 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
   const allow = (p) => { for (const h of ["127.0.0.1", "localhost", "[::1]", host]) allowed.add(`${h}:${p}`.toLowerCase()); };
   allow(port);
 
-  const server = createServer(async (req, res) => {
+  const answer = async (req, res) => {
     const headers = (type) => ({
       "Content-Type": type,
       "Cache-Control": "no-store",
@@ -199,7 +211,15 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
       }
       return send(400, { error: String(e?.message ?? e).slice(0, 600) });
     }
-  });
+  };
+
+  const server = createServer(answer);
+  // The same console on this machine's other own address, once it is known which port that is.
+  // Closed with the console, also when the console is closed before the second one is up.
+  let twin = null, closed = false;
+  const close = server.close.bind(server), closeAll = server.closeAllConnections.bind(server);
+  server.close = (...args) => { closed = true; twin?.close(); return close(...args); };
+  server.closeAllConnections = () => { twin?.closeAllConnections(); closeAll(); };
 
   server.ready = new Promise((resolve) => {
     server.on("error", (e) => {
@@ -215,9 +235,33 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
       // `bee-router open` writes go there, and never by a name that could lead somewhere else.
       const bound = server.address()?.address ?? host;
       allowed.add(`${reach(bound)}:${actual}`.toLowerCase());
-      router.consoleReady(bound, actual);
-      router.log(`console at http://${host === "127.0.0.1" ? "localhost" : host}:${actual}`);
-      resolve(actual);
+      const other = Object.hasOwn(LOOPBACK, bound) ? LOOPBACK[bound].other : null;
+      // taken: the other loopback address, when another program has it.
+      const ready = (taken = null) => {
+        router.consoleReady(bound, actual, { taken });
+        router.log(`console at http://${!other ? host : taken ? reach(bound) : "localhost"}:${actual}`);
+        resolve(actual);
+      };
+      if (!other) return ready();
+      // "localhost" leads to either of the two, and a browser may try the other one first. Held
+      // by the console, nothing else on this machine can answer there under the console's name.
+      const second = createServer(answer);
+      second.once("error", (e) => {
+        // In use: another program has it, and the owner is told. Anything else: this machine has
+        // no such address, so the name leads only here.
+        if (e.code !== "EADDRINUSE") return ready();
+        const there = `${reach(other)}:${actual}`;
+        router.log(`another program is listening on ${there}, where the name "localhost" can also lead. Open the console as http://${reach(bound)}:${actual}`);
+        ready(there);
+      });
+      second.listen(actual, other, () => {
+        // Listening: whatever goes wrong with it later is for the log, and the console stays as it is.
+        second.removeAllListeners("error");
+        second.on("error", (e) => router.log(`the console on ${reach(other)}:${actual}: ${e.message}`));
+        twin = second;
+        if (closed) second.close();
+        ready();
+      });
     });
   });
   return server;

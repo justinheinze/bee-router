@@ -88,8 +88,13 @@ export function createRouter(loaded, {
     const d = cfg.destinations[name];
     try { return (d && adapterFor(d.type)?.describe?.(named(name), ctx())) || name; } catch { return name; }
   };
+  // Set when the console couldn't take the other loopback address: then "localhost" isn't a name to send anyone to.
+  let consoleByNumber = false;
   const consoleUrl = () => cfg.console.url
-    ?? (cfg.console.allowHosts[0] ? `https://${cfg.console.allowHosts[0]}` : `http://${cfg.console.host === "127.0.0.1" ? "localhost" : cfg.console.host}:${cfg.console.port}`);
+    ?? (cfg.console.allowHosts[0] ? `https://${cfg.console.allowHosts[0]}` : `http://${cfg.console.host === "127.0.0.1" ? (consoleByNumber ? "127.0.0.1" : "localhost") : cfg.console.host}:${cfg.console.port}`);
+  // What a destination said in words, as it is kept and shown: without any private value it may
+  // have repeated. Not its link: that is how the router finds what it delivered again.
+  const shown = (v) => (typeof v === "string" ? redact(v, secrets) : v ?? null);
 
   // ---------------------------------------------------------------- state
 
@@ -289,7 +294,7 @@ export function createRouter(loaded, {
       const d = named(name);
       const r = readiness(d, ctx());
       return {
-        name, type: d.type, label: labelOf(name), ready: r.ready, detail: r.ready ? "set up" : r.detail,
+        name, type: d.type, label: labelOf(name), ready: r.ready, detail: r.ready ? "set up" : r.detail, missing: r.ready ? null : r.missing ?? null,
         routes: Object.keys(cfg.routes).filter((route) => cfg.routes[route].to.some((t) => (typeof t === "string" ? t : t.destination) === name)),
         alerts: cfg.alerts.to.includes(name),
       };
@@ -404,7 +409,7 @@ export function createRouter(loaded, {
       }
       rec.to[name] = {
         status: "delivered", queuedAt: job.queuedAt, at,
-        link: out.link ?? null, result: out.result ?? null, detail: out.detail ?? null,
+        link: out.link ?? null, result: shown(out.result), detail: shown(out.detail),
         ...(ref != null ? { ref } : {}),
         follow: out.follow ? { status: "pending", ref: null, result: null } : null,
       };
@@ -415,7 +420,7 @@ export function createRouter(loaded, {
     }
     saveState();
     if (!replaced) unlinkSync(path);
-    journal({ key, destination: name, status: "delivered", attempt, ms: now() - began, link: out.link ?? undefined, result: out.result ?? undefined });
+    journal({ key, destination: name, status: "delivered", attempt, ms: now() - began, link: out.link ?? undefined, result: shown(out.result) ?? undefined });
     log(`${tag(key)} delivered → ${job.decision?.route ?? "?"}: ${name}${job.decision?.why ? ` (${job.decision.why})` : ""}`);
     if (rec && !again) annotateFiles(key);
     return out;
@@ -566,7 +571,7 @@ export function createRouter(loaded, {
         catch (e) { log(`couldn't read what ${name} did with ${tag(key)}: ${e.message}`); continue; }
         if (v === false) { unknown(); continue; }   // results were turned off for this destination
         if (!v) continue;
-        const next = { status: v.status, ref: v.ref ?? null, result: v.result ?? f.result ?? null };
+        const next = { status: v.status, ref: v.ref ?? null, result: shown(v.result) ?? f.result ?? null };
         if (f.status !== next.status || f.ref !== next.ref || f.result !== next.result) {
           del.follow = next;
           changed = true;
@@ -655,6 +660,7 @@ export function createRouter(loaded, {
     let untilMs;
     if (until != null) {
       untilMs = Number(until);
+      if (untilMs > at + 24 * 60 * 60_000) throw new Error("It can last from 5 minutes to 24 hours.");
     } else {
       const mins = Number(minutes);
       if (!Number.isFinite(mins) || mins < 5 || mins > 24 * 60) throw new Error("It can last from 5 minutes to 24 hours.");
@@ -1069,7 +1075,7 @@ export function createRouter(loaded, {
 
   function healthSummary() {
     const dests = (status.destinations.length ? status.destinations : refreshDestinations())
-      .map((d) => ({ name: d.name, type: d.type, ready: d.ready, detail: d.ready ? "ready" : d.detail }));
+      .map((d) => ({ name: d.name, type: d.type, ready: d.ready, detail: d.ready ? "ready" : d.detail, missing: d.ready ? null : d.missing ?? null }));
     const readyNames = new Set(dests.filter((d) => d.ready).map((d) => d.name));
     let waitingCount = 0, failedCount = 0;
     for (const name of list(paths.queue)) waitingCount += jobFiles(join(paths.queue, name)).length;
@@ -1467,13 +1473,30 @@ export function createRouter(loaded, {
   // One router per data folder: two would each deliver everything.
   const lockPath = join(dataDir, "router.lock");
   let locked = false, connection;
-  function consoleReady(host, port) {
+  /**
+   * The console is listening on host:port. taken: the other loopback address ("[::1]:4747") when
+   * another program already had it, so that the name "localhost" can lead to that program.
+   */
+  function consoleReady(host, port, { taken = null } = {}) {
     connection = editor.connection(host, port);
     if (locked) writeJson(lockPath, { ...readJson(lockPath), editor: connection }, 0o600);
+    consoleByNumber = Boolean(taken);
+    const here = `${host.includes(":") ? `[${host}]` : host}:${port}`;
+    if (taken) {
+      problem("console", `another program answers as localhost:${port}`,
+        `The console listens on ${here}. The name "localhost" can also lead to ${taken}, and another program was already listening there when Worker Bee started, so a page opened as http://localhost:${port} may be that program's and not Worker Bee's.\n\nOpen the console as http://${here}, and paste a key only there. To clear this, stop the other program or give the console another port ("console": { "port": … }), then restart Worker Bee.`);
+    } else clearProblem("console");
   }
   function lock() {
     if (locked) return;
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    // What is in the data folder says where a key is sent and what waits to be delivered.
+    try {
+      const info = statSync(dataDir);
+      if (typeof process.getuid === "function" && (info.uid !== process.getuid() || (info.mode & 0o002))) {
+        log(`the data folder ${dataDir} ${info.uid !== process.getuid() ? "belongs to another user" : "can be changed by every user of this machine"}. Keep it yours alone: chmod 700 "${dataDir}"`);
+      }
+    } catch {}
     for (let tries = 0; tries < 2; tries++) {
       try {
         writeFileSync(lockPath, JSON.stringify({ pid: process.pid, since: new Date().toISOString(), editor: connection }), { flag: "wx", mode: 0o600 });
@@ -1622,8 +1645,8 @@ export function createRouter(loaded, {
         requireSettings(d, ctx());
         adapter.ready?.(d, ctx());
         const res = await adapter.deliver(d, envelopeFor(p.job, name), ctx()) ?? {};
-        journal({ key: p.key, destination: name, status: "delivered", attempt: 1, ms: now() - began, byHand: true, link: res.link ?? undefined, result: res.result ?? undefined });
-        out.push({ destination: name, delivered: true, link: res.link ?? null, result: res.result ?? null, detail: res.detail ?? null });
+        journal({ key: p.key, destination: name, status: "delivered", attempt: 1, ms: now() - began, byHand: true, link: res.link ?? undefined, result: shown(res.result) ?? undefined });
+        out.push({ destination: name, delivered: true, link: res.link ?? null, result: shown(res.result), detail: shown(res.detail) });
       } catch (e) {
         const message = redact(e?.message ?? String(e), secrets);
         journal({ key: p.key, destination: name, status: "failed", attempt: 1, byHand: true, error: message });
