@@ -1,6 +1,6 @@
 # Worker Bee
 
-[Documentation](https://workerbee.marluni.com/) · [Agent setup (`llms.txt`)](https://workerbee.marluni.com/llms.txt) · [Recipes](#recipes) · [CLI reference](#commands) · [MIT License](LICENSE)
+[Documentation](https://workerbee.marluni.com/) · [Agent setup (`llms.txt`)](https://workerbee.marluni.com/llms.txt) · [Recipes](#recipes) · [CLI reference](#commands) · [HTTP API](#http-api) · [MIT License](LICENSE)
 
 Sends what your [Bee](https://www.bee.computer) wearable records where it belongs.
 
@@ -10,6 +10,8 @@ trying until it arrives. "There" is whatever you configure: a webhook (n8n, Zapi
 server), a command-line agent, a folder of Markdown files, an MCP tool, or Hermes Agent.
 
 One JSON file describes your setup. No dependencies, no database, no account: Node and the Bee CLI.
+You change that setup whichever way suits you: by clicking in the console, by asking your AI agent,
+or from a terminal. [All three do the same things](#three-ways-to-set-it-up).
 
 The Bee CLI can already push its live event stream at a webhook (`bee stream --webhook-endpoint`)
 and export Markdown (`bee sync`). Use bee-router when you want each *finished* conversation
@@ -108,7 +110,19 @@ To stop, press **Ctrl+C**. If you want Worker Bee to start at login, run `bee-ro
 
 Keep the [notes folder](recipes/notes.md), send conversations to a [webhook](recipes/webhooks.md), or create a [Google Doc](recipes/google-drive.md) for each recording. Before changing destinations, [review what gets shared](#before-you-point-it-at-something).
 
-If a recipe starts with `bee-router init`, use a fresh folder for that recipe. To keep using the same setup, edit `bee-router.json` and `.env` in `~/bee` instead. Run `bee-router check` and restart the router after editing.
+You don't have to edit a file to add one. With the router running, open a second terminal in `~/bee` and run this. Your browser opens the console, unlocked for changes.
+
+```sh
+bee-router open
+```
+
+```powershell
+bee-router.cmd open
+```
+
+Open **Destinations**, select **Add a destination**, pick what it is, and answer its questions. **Send a test** proves it works. **Routes** shows what goes there, and why. An AI agent or a terminal can do all of this too: see [three ways to set it up](#three-ways-to-set-it-up).
+
+If a recipe starts with `bee-router init`, use a fresh folder for that recipe. To keep using the same setup, add the recipe's destination to the setup you have instead.
 
 ### Starter configurations
 
@@ -154,7 +168,55 @@ destination that is down holds its items without using up retries; one that refu
 it again with growing waits, then the item is set aside for you to retry by hand.
 
 **Report.** A console on `http://localhost:4747` shows what happened to every item and lets you
-send one again, pause, or edit the rules. Problems that last are sent to an alert destination.
+send one again, pause, or change the setup. Problems that last are sent to an alert destination.
+
+## Three ways to set it up
+
+A setup has three parts. **Destinations** are the places things can go: a folder of notes, a Google
+Doc, an automation, an agent. **Routes** say which things go to which destinations: "Work" to the
+Google Docs, "Personal" to the notes. **Rules** say what brings a conversation to a route: a phrase
+you say, a time of the week, a place.
+
+There are three ways to change a setup. They change the same file, answer in the same words, and
+can be mixed.
+
+| If you would rather | Use | What it looks like |
+|---|---|---|
+| Click | [The console](#the-console) in your browser | **Destinations → Add a destination**, pick Google Docs, fill in two boxes |
+| Ask an AI agent | [Worker Bee's MCP server](#set-it-up-with-an-ai-agent) | "Send my work conversations to Google Docs, and everything else to my notes" |
+| Type | [Commands](#commands), the [HTTP API](#http-api), or [the file](#the-config) | `bee-router destination add drive --preset google-docs --route Work` |
+
+The same jobs, each way:
+
+| To | In the console | An agent calls `worker_bee_…` | In a terminal, `bee-router …` |
+|---|---|---|---|
+| See what goes where, and why | **Routes** | `get_config` | `routes` |
+| See what a destination can be | **Destinations → Add a destination** | `destination_presets` | `destination presets` |
+| Add a destination | The same form | `upsert_destination` | `destination add` |
+| Give it its address or token | The box on the destination | Nothing: you set it | `secret set` |
+| Sort conversations into a route | **Routes → Add a route** | `upsert_route` | `route add` |
+| Ask where a conversation would go | **Routes → Try it** | `test_route` | `route test` |
+| Send one made-up item, for real | **Send a test** on the destination | `test_destination` | `destination test` |
+| Change anything else | **Settings** | `preview_config` | Edit the file |
+
+Whichever you use, Worker Bee answers in the same words. It says what a change does ("Adds the
+destination drive: a web address (webhook). Work will send its conversations to drive.") and what
+is still missing ("Still to set: DRIVE_TOKEN"). A command with `--dry-run`, an agent's proposal
+and the console's review all say it before anything is saved.
+
+**Private values stay out of the config.** What a destination needs in private (an address with a
+key in it, a token, a password) is kept in the `.env` file beside the config, and the config holds
+only a name for it, such as `${DRIVE_TOKEN}`. The console and `bee-router secret set` write the
+value there for you. Once set it is never shown again, and it is never handed to an agent. See
+[Secrets](#secrets).
+
+**Where things go is yours to change.** Anyone who can open the console can look, pause, send an
+item again, and tune the rules: phrases, schedules, places and the numbers. Adding or changing a
+destination, a route or a private value takes the owner, and so does editing the whole file,
+deleting what was routed, and sending a real test. In the console,
+[unlock it](#unlock-it-to-make-changes) with `bee-router open`. In a terminal, run the command as
+the user Worker Bee runs as. An agent proposes and you approve, unless you start its server with
+`--allow-write`.
 
 ## The config
 
@@ -186,9 +248,23 @@ mistakes: point `"$schema"` at that file on the config's first line and the edit
 
 ### Secrets
 
-Keep addresses and keys out of the config. Write `${NAME}` where one goes and put `NAME=value` in
-the `.env` file beside the config (or in the environment, which wins). `init` creates `.env`
-readable by you only, and a `.gitignore` that keeps it and the data folder out of git.
+Keep addresses and keys out of the config. Write `${NAME}` where one goes, and keep the value in
+the `.env` file beside the config as `NAME=value` (or in the environment, which wins). `init`
+creates `.env` readable by you only, and a `.gitignore` that keeps it and the data folder out of git.
+
+You don't have to open `.env` yourself:
+
+```sh
+bee-router secrets                   # the values your destinations ask for, and whether each is set
+bee-router secret set DRIVE_TOKEN    # asks for the value without showing it
+```
+
+The value never goes on the command line, where it would stay in your shell's history. In a
+script, hand it over on standard input: `bee-router secret set DRIVE_TOKEN < token.txt`. In the
+console, a destination that is missing a value shows a box for it under **Destinations**. Either
+way a running router uses the value at once and delivers what was waiting for it. Only a name
+that a destination uses can be set, and a value can be replaced but never read back: the console
+and the commands say only whether it is set.
 
 A destination whose setting is missing is "not set up": its items wait, nothing is lost, and
 `check` names the setting. Values that came from a setting (of six characters or more) are
@@ -196,7 +272,40 @@ replaced by `•••` in the log, the console and `bee-router test`.
 
 ### Destinations
 
-Five kinds. Every one accepts `"transcript": false` (leave the transcript out) and
+A destination is somewhere an item can be sent. You can add one without writing JSON: start from a
+preset, answer its questions, and Worker Bee writes the destination for you.
+
+| A preset for | `--preset` | It asks for |
+|---|---|---|
+| A folder of notes: an Obsidian vault, iCloud Drive, Dropbox | `notes` | The folder |
+| Google Docs | `google-docs` | The web app's address and its token, both from [the recipe](recipes/google-drive.md) |
+| An automation or your own server: n8n, Zapier, Make, Pipedream | `webhook` | The address |
+| Claude Code on this machine | `claude-code` | What it should do with each item |
+| Hermes Agent | `hermes` | The webhook route's secret |
+| A tool on an MCP server | `mcp-tool` | The program that starts the server, and the tool to call |
+| A program of yours | `program` | The program and its arguments |
+| A notification on your phone, for alerts | `phone` | An ntfy topic |
+| A Slack or Discord channel, for alerts | `chat` | The incoming-webhook address |
+
+In the console, that is **Destinations → Add a destination**. An agent calls
+`worker_bee_upsert_destination`. In a terminal:
+
+```sh
+bee-router destination presets                           # the presets, with every question each asks
+bee-router destination add drive --preset google-docs    # asks for the address and the token, unseen
+bee-router destination set drive --route Work            # which routes send to it
+bee-router destination test drive                        # sends it one made-up conversation, for real
+bee-router destinations                                  # each one, whether it is set up, and what sends to it
+```
+
+`--route` also works on `add`, for a route you already have.
+
+A preset writes nothing you couldn't have written yourself. Underneath there are five kinds of
+destination, and the rest of this section lists each one's settings. Change one on a destination
+you have with `bee-router destination set drive --set transcript=false`, with **Edit** on the
+destination in the console, or in the file.
+
+Every kind accepts `"transcript": false` (leave the transcript out) and
 `"maxTranscriptChars": 20000` (cut it).
 
 #### webhook
@@ -370,6 +479,34 @@ A route names where things go. No routes written means one route, `Everything`, 
 Conversations are sorted by the rules below into exactly one route. The other types aren't
 sorted: each new todo, voice note, daily summary or fact goes to every route that lists its type.
 The first time a type is looked at, what Bee already holds is left alone.
+
+In the console, **Routes** shows each route with what brings a conversation to it and where it
+delivers, and **Add a route** makes one. An agent calls `worker_bee_upsert_route`. In a terminal:
+
+```sh
+bee-router routes                                                     # what goes where, and why
+bee-router route add Work --to drive --say "bee work" --description "Customers, colleagues, the product."
+bee-router route set Work --on conversation,todo                      # also take the todos Bee hears
+bee-router route test "bee work, the Northwind pilot starts Monday"   # where would this go? Sends nothing
+bee-router route remove Work                                          # with the phrases, schedules and places that named it
+```
+
+`routes` answers in words, and so does every change:
+
+```text
+Work
+  Customers, colleagues, the product.
+  gets a conversation when
+    · you say “bee work”
+  gets every new todo
+  delivers to drive
+```
+
+`route add` and `route set` take `--to` (one destination or several, with commas), `--say` (a
+phrase, as often as you like), `--description`, `--on`, `--kind` (the [kind](#kinds) a phrase files
+it as) and `--fallback` (what no rule places comes here). `route set` also takes `--rename`.
+Schedules and places are made in the console, where a place can be picked from where you have
+been. An agent can make them too, and so can you in the file.
 
 ### Rules
 
@@ -613,10 +750,16 @@ it. [recipes/alerts.md](recipes/alerts.md) has ntfy, Slack and a task list.
 
 ## The console
 
-`http://localhost:4747` while the router runs. What happened to each item and why, what is
-waiting or failed, send again or move to another route, a pause, and the rules: tags, schedules
-and which of two that overlap wins, places, and the numbers (among them how often a refused
-delivery is tried again, and how long a problem lasts before an alert). Open **Settings → Config** to review routes and edit the configuration.
+`http://localhost:4747` while the router runs, on a desk or a phone. It shows what happened, and
+it is where you set things up without writing JSON.
+
+| Tab | What you do there |
+|---|---|
+| **Activity** | See what happened to each item and why, and what is waiting or failed. Send one again, move it to another route, pause, or send everything to one route for a while |
+| **Digest** | The last seven days at a glance, and each day's conversations with what came of them |
+| **Routes** | See what goes where, in words. Add or change a route, its tags, schedules and places, and try a sentence against your rules |
+| **Destinations** | See each place things can go, whether it is set up, and what sends to it. Add one, give it what it is missing, send it a test |
+| **Settings** | **General** has what the classifier knows about you, and the numbers: how short a conversation is skipped, how often a refused delivery is tried again, how long a problem lasts before an alert. **Connect** sets up an AI agent and shows the commands and the HTTP calls. **Advanced** is the whole file. **Log** is what the router wrote |
 
 Opening an item shows what it holds: a conversation's summary and transcript, a todo, a voice
 note with what Bee heard and what it answered, a daily summary, a fact. The console asks Bee for
@@ -627,7 +770,8 @@ The console can be open in two tabs, or on a phone and a laptop, at once. A chan
 made to the settings as they are now, so it never undoes a change made in the other. Where both
 changed the same thing, the later one is told so and nothing is overwritten.
 
-The console has no sign-in, so it listens on this machine only. To open it from your phone, put
+The console has no sign-in. Anyone who can reach it can look and use the everyday controls, so it
+listens on this machine only. To open it from your phone, put
 it on a private network rather than the internet: with Tailscale, `tailscale serve --bg 4747`,
 and tell the router the name it will be reached by:
 
@@ -643,22 +787,69 @@ and tell the router the name it will be reached by:
 | `url` | The address to put in alerts, when it isn't `https://<the first allowed host>` |
 | `quick` | Buttons for "send everything here for a while". Default: one per route |
 
-### Edit the configuration
+### What goes where
 
-Open **Settings → Config** to see how routes connect to destinations. The JSON editor shows the
-entire config file, including any credentials written literally in it. Use `${NAME}` references
-and keep the values in `.env`. The editor never expands them.
+**Routes** reads your rules back to you. Each route is a card. On one side is what brings a
+conversation to it, in words: *you say “bee work”*, *Office hours is on*, *Claude reads Bee’s
+summary and picks it*. On the other are the destinations it delivers to, each with a dot that says
+whether it is set up. A last card lists what is skipped, and holds the fallback: where a
+conversation goes when no rule places it.
 
-**With a temporary key** (default), open the console on localhost or over private HTTPS. On the
-machine running Worker Bee, run this command from the config folder, or specify the same
-`--config` file the router uses.
+**Try it** answers the question rules always raise. Type what a conversation might say, add a time
+or a place if you like, and it says where that would go and why: *Goes to Work, because you said
+“bee work”. It is delivered to drive.* Nothing is sent and no model is asked. Where the classifier
+would be the one to decide, it says so.
+
+**Add a route** asks for a name, what belongs there, the phrases that send to it, and where it
+delivers. **Edit** on a card changes a route or removes it. Removing one also removes the phrases,
+schedules and places that named it, and you are shown that before you confirm. **Tags**,
+**Schedules** and **Places** hold the rules themselves.
+
+### Add a destination
+
+**Destinations → Add a destination** lists what one can be: a folder of notes, Google Docs, an
+automation, Claude Code, Hermes Agent, a tool on an MCP server, a program of yours, and for alerts
+your phone or a chat channel. Pick one and it asks its few questions in plain words, with a link
+to the step-by-step guide where there is one. Anything private, such as an address with a key in
+it or a token, goes in a password box. It is kept in `.env`, never in the config, and it is never
+shown again.
+
+A destination that is missing something says what, and **Finish setup** opens the box for it. Its
+items wait meanwhile, and nothing is lost.
+
+**Send a test** delivers one made-up item, for real, and shows what came back: the file that was
+written, what the web address answered, the last line the program printed. It asks twice, because
+whatever is at the other end acts on it. A new destination can be tested before any route sends to
+it. **Check now** only asks each destination whether it answers. **Edit** changes a destination's
+settings, which routes send to it, and whether it takes alerts. Removing one that a route still
+uses asks first, and never leaves a route with nowhere to send.
+
+### Unlock it to make changes
+
+Looking needs nothing, and neither do the everyday controls: pause, send again, tags, schedules,
+places, and the numbers under **General**. Changing where things go takes the owner. That covers
+adding, changing or removing a destination or a route, setting a private value, sending a test,
+editing the whole file, and deleting what was routed. There are three ways to be the owner.
+
+**Open it unlocked.** On the machine Worker Bee runs on, in the config's folder:
+
+```sh
+bee-router open
+```
+
+Your browser opens the console, unlocked for 30 minutes. The command hands the browser a pass
+through a file only you can read. The pass works once, within a minute, and the page takes it out
+of the address as it loads. Nothing that lasts is left in the address bar or the history.
+
+**Paste a key.** When the browser is on another device, print a key on the machine Worker Bee
+runs on, and paste it into **Unlock** in the console:
 
 ```sh
 bee-router config-key
 ```
 
-Paste the key into **Unlock**. Keep it out of chats and URLs. It grants owner access for 30 minutes
-or until the router restarts.
+The key is good for 30 minutes, or until the router restarts. Keep it out of chats and URLs. The
+console takes a key only on localhost or over HTTPS.
 
 **With Tailscale Serve** on a Linux router, you can skip the key for one Tailscale login. Keep
 `console.host` at `127.0.0.1` and use [Serve](https://tailscale.com/docs/features/tailscale-serve)
@@ -671,31 +862,52 @@ BEE_ROUTER_TAILSCALE_HOST=mybox.tailnet-name.ts.net:4747
 BEE_ROUTER_TAILSCALE_LOGIN=alice@example.com
 ```
 
-Restart Worker Bee and open **Settings → Config** at that HTTPS address. Any device signed in
-as that user can edit destinations and programs. Only enable this on a trusted host where Serve
-is the only root-owned proxy to the console. Worker Bee checks the login, HTTPS origin and
-root-owned loopback connection on every editor request. If it cannot verify the connection
-through `/proc/net/tcp`, the key is still required. **Close editor** clears the draft. You can
-reopen it while signed in. Remove the two settings and restart to return to key-only access.
+Restart Worker Bee and open the console at that HTTPS address. Any device signed in as that user
+is the owner: it can change destinations and programs, and delete what was routed. Only enable
+this on a trusted host where Serve is the only root-owned proxy to the console. Worker Bee checks
+the login, HTTPS origin and root-owned loopback connection on every owner request. If it cannot
+verify the connection through `/proc/net/tcp`, a key is still required. Remove the two settings
+and restart to return to key-only access.
 
-**Review and save**
+**Lock now** makes the page forget its key. So does closing or reloading it: the key is kept in
+the page's memory and nowhere else.
 
-1. Edit the JSON and select **Review changes**. Worker Bee checks the schema and routing rules, lists missing settings, and shows the old and new values. This step sends no recordings.
+### The whole file
+
+**Settings → Advanced** shows the entire config as JSON, for what the forms don't cover: kinds,
+templates, a classifier of your own, signing. It shows the file as it is written, including any
+credential written literally in it. Use `${NAME}` references, which the editor never expands, and
+give the values under **Destinations**.
+
+1. Edit the JSON and select **Review changes**. Worker Bee checks it, says in words what would change, shows the old and new values, and names any private value that is still missing. This step sends no recordings.
 2. Check which destinations will receive private data and which programs will run. Changes to a destination can also affect its queue. Select **Apply changes** to save and update the running router.
-3. To undo the last editor or MCP save, select **Preview previous version** and review the changes before applying. Worker Bee keeps one backup in the data folder. **Lock editor** clears the draft and key from this page.
+3. To undo the last save, select **Preview previous version** and review the changes before applying. Worker Bee keeps one backup in the data folder.
+
+What an agent proposes waits here too. **Review it** shows the same summary and the same old and
+new values, and **Dismiss** drops it without saving.
 
 If another tab or agent saves first, copy any edits you want to keep before selecting **Reload**.
 A hand edit on disk requires a router reload. Change `dataDir`, `bee.command` and the console’s
 network settings on disk and restart the service.
 
-### Configure Worker Bee from an MCP client
+## Set it up with an AI agent
 
-Worker Bee can act as a local MCP server for configuration. A [destination that calls an MCP tool](#mcp)
-works in the other direction and delivers items. This server has no tools for reading recordings or
-sending deliveries.
+Worker Bee is also an MCP server, so an AI agent can do the setting up: Claude Code, Cursor, Codex,
+or any client that takes MCP servers. You say what you want in your own words. The agent works out
+the destination, the route and the rule, tries it, and tells you what it would change. Nothing is
+used until you approve it.
+
+A [destination that calls an MCP tool](#mcp) works in the other direction and delivers items. This
+server sets Worker Bee up. It has no tools for reading recordings.
+
+Not installed yet? Hand the agent the whole job with the prompt under
+[Easiest: let your AI agent set it up](#easiest-let-your-ai-agent-set-it-up).
+
+### Connect your agent
 
 Start Worker Bee with its console enabled on the default loopback address. Add this entry to your
-client on the same machine, replacing the path with the absolute path to the active config.
+client on the same machine, replacing the path with the absolute path to the active config. The
+console shows the entry with your own path filled in, under **Settings → Connect**.
 
 ```json
 {
@@ -713,43 +925,147 @@ For another machine, use `ssh` as the command and
 On Windows, use `"command": "bee-router.cmd"` and a Windows path such as `"C:\\Users\\you\\bee\\bee-router.json"`.
 The server speaks MCP over standard input and output. It opens no additional network port.
 
-Try asking your agent to **create a route called Ideas that catches conversations starting with “bee idea” and saves them as Markdown notes in ~/Ideas**, then **test it with a sample recording**.
+Then ask for what you want:
 
-- `worker_bee_get_config` reads routing rules, including descriptions and saved places, plus destination types and setting names. It omits destination addresses, headers, program arguments and environment values. Use a client you trust with your routing information.
-- `worker_bee_status` checks live Bee stream status, destination readiness (including missing `.env` variables), and waiting/failed counts without exposing transcripts or secrets.
-- `worker_bee_upsert_route` creates or updates a complete route (and optional new destination) in one call, merging spoken `tags`, `schedules`, and `places` without wiping existing rules and preserving starter routes and fallback settings.
-- `worker_bee_delete_route` stages removing a route and cleaning up dangling tags, schedules, places, quick buttons, and fallback references.
-- `worker_bee_test_route` simulates how a sample recording (transcript, summary, timestamp, or location) routes under the staged proposal or active config so the agent can verify its work before you approve.
-- `worker_bee_schema` returns the JSON Schema for the configuration file.
-- `worker_bee_preview_config` applies low-level path edits (`base` + `edits`, e.g. `{"path":["rules","minWords"],"value":30}`, or `"remove":true`). Replace lists as a whole. To set a fallback that skips, use `"value":null`.
-- Review any proposal in **Settings → Config**. You can dismiss it without saving. The router keeps one pending proposal in memory for up to 30 minutes. A new proposal replaces it. Saving, reloading or restarting clears it.
+- "What goes where right now, and is anything not set up?"
+- "Create a route called Ideas that catches conversations starting with *bee idea* and saves them as Markdown notes in ~/Ideas. Then test it with a sample recording."
+- "Send my work conversations to Google Docs as well as to my notes."
+- "Stop sending todos to the task list."
 
-By default the agent cannot apply changes. Adding `--allow-write` to the server arguments also
-enables `worker_bee_apply_config`, which takes the same `base` and the proposal’s `id`. Give this
-option only to agents you trust with the machine. It permits adding programs and redirecting
-recordings without console approval. Keep credentials out of tool arguments.
+### What the agent can do
 
+| Tool | What it does |
+|---|---|
+| `worker_bee_get_config` | Reads the setup. Its `map` says in words what brings a conversation to each route and where each route delivers. A destination shows its type and the names of the private values it uses. Addresses, headers, program arguments and values are left out |
+| `worker_bee_status` | What is set up and what is missing, by name. What is waiting or failed, and whether Bee is connected. No transcripts |
+| `worker_bee_destination_presets` | What a destination can be, with the questions each preset asks |
+| `worker_bee_upsert_destination` | Adds a destination from a preset or as written. Changes one's settings, the routes that send to it, or whether it takes alerts |
+| `worker_bee_delete_destination` | Removes one. Refused while a route still uses it, unless it is told to take it out of them too |
+| `worker_bee_upsert_route` | Creates or changes a route with its phrases, schedules and places, and leaves the other routes alone. It can rename one |
+| `worker_bee_delete_route` | Removes a route with the tags, schedules, places and quick buttons that named it |
+| `worker_bee_test_route` | Says where a made-up recording would go, under what is staged or what is in use. Sends nothing |
+| `worker_bee_preview_config` | Low-level edits by path, for what the other tools don't cover, such as `{"path":["rules","minWords"],"value":30}` |
+| `worker_bee_schema` | The JSON Schema of the config file |
+
+Use a client you trust with your routing information: route descriptions and saved places are part
+of what it reads.
+
+Each change is added to one staged proposal. The agent gets back what you would read: a `summary`
+in words, `warnings`, and `needs`, the names of the private values the change still lacks. You
+review the proposal in the console under **Settings → Advanced**, then apply it or dismiss it. The
+router keeps one proposal in memory for up to 30 minutes. Saving, reloading or restarting clears it.
+
+**Private values never go through the agent.** It writes `${NAME}`, or leaves a preset's private
+questions unanswered, and tells you the names from `needs`. You set them under **Destinations** in
+the console, or with `bee-router secret set NAME`.
+
+### Let the agent save
+
+By default the agent cannot apply changes. Adding `--allow-write` to the server arguments enables
+two more tools. `worker_bee_apply_config` saves the staged proposal once you have agreed in the
+conversation. `worker_bee_test_destination` sends one made-up item to a destination, for real.
+Give this option only to agents you trust with the machine. It permits adding programs and
+redirecting recordings without approval in the console, and a program it adds can read whatever
+the machine holds, your private values included. Such an agent saves only what it staged itself:
+what a review-only agent has staged still waits for you. Keep credentials out of tool arguments.
 
 ## Commands
 
+Run it:
+
 ```
-bee-router [run]            watch Bee and deliver
-bee-router once             look once, deliver, and exit (for cron)
-bee-router init [folder]    write a starter config. --example <name>, --list, --force
-bee-router check            is everything set up? --json
-bee-router dry-run [n]      where the latest n conversations would go (5). Sends nothing
-bee-router test <file>      what one saved item would send. --sample [type], --deliver, --to, --route, --kind, --full, --json
-bee-router send <id>        send one Bee conversation now, once. --route, --kind, --to
-bee-router delete <key>     delete routed copies of an item. --dry-run, --to, --from-bee, --purge, --json
-bee-router status           what is waiting, what failed or is wrong, the latest deliveries. --json
-bee-router config-key       print a temporary key for the JSON editor
-bee-router mcp              serve configuration tools on stdio. --allow-write enables direct saves
-bee-router alert-test       send a test alert and close it again
-bee-router service install | uninstall | status | print     --name <name>, --no-start
+bee-router [run]              watch Bee and deliver
+bee-router once               look once, deliver, and exit (for cron)
+bee-router service install    run it in the background and at every login.
+                              Also: service uninstall | status | print.
+                              --name <name>, --no-start
+bee-router status             what is waiting, what failed or is wrong, and
+                              the latest deliveries. --json
+```
+
+Set it up:
+
+```
+bee-router init [folder]      write a starter config. --example <name>,
+                              --list, --force
+bee-router check              is everything set up? --json
+bee-router open               open the console in your browser, unlocked
+bee-router routes             what goes where, and why. --json
+bee-router route add <name>   --to <destination>[,…], --say "<phrase>",
+                              --description, --on <types>, --kind, --fallback
+bee-router route set <name>   the same, for a route you have. --rename <name>
+bee-router route remove <name>
+                              with the phrases, schedules and places that
+                              named it
+bee-router destinations       each one, whether it is set up, and what sends
+                              to it. --json
+bee-router destination presets
+                              what you can add, and what each asks for. --json
+bee-router destination add <name>
+                              --preset <id> or --type <type>, --set key=value,
+                              --route <route>[,…], --alerts
+bee-router destination set <name>
+                              --set key=value, --unset key, --route, --alerts,
+                              --no-alerts
+bee-router destination remove <name>
+                              --detach also takes it out of the routes that
+                              use it
+bee-router secrets            the private values your destinations ask for,
+                              and whether each is set. --json
+bee-router secret set <NAME>  asks for the value, or reads it from standard
+                              input
+```
+
+Try it:
+
+```
+bee-router route test "<words>"
+                              where a conversation with these words would go,
+                              and why. --at, --place, --type, --json
+bee-router destination test <name>
+                              send it one made-up item, for real
+bee-router dry-run [n]        where the latest n conversations would go (5).
+                              Sends nothing
+bee-router test <file>        what one saved item would send. --sample [type],
+                              --deliver, --to, --route, --kind, --full, --json
+bee-router send <id>          send one Bee conversation now, once. --route,
+                              --kind, --to
+bee-router alert-test         send a test alert and close it again
+```
+
+Look after it:
+
+```
+bee-router delete <key>       delete routed copies of an item. --dry-run,
+                              --to, --from-bee, --purge, --json
+bee-router config-key         print a private 30-minute key that unlocks the
+                              console
+bee-router mcp                serve setup tools to an AI agent on stdio.
+                              --allow-write also lets it save
 ```
 
 Everywhere: `--config <file>`, `--quiet`. For `run` and `once`: `--backfill` (first run only),
 and for `run`, `--no-console`.
+
+A `route`, `destination` or `secret` command changes the setup the way the console does. While the
+router is running, the change goes through it and is in use at once. Otherwise the file is changed,
+and the router reads it when it starts. Each command says in words what it did and what is still
+missing. `--dry-run` says what would change and saves nothing, and `--json` answers for a script.
+A change that can't be made says why and changes nothing: the exit code is 1, or 2 for a mistake in
+the command itself.
+
+```text
+$ bee-router destination add n8n --preset webhook --route Everything
+Adds the destination n8n: a web address (webhook).
+Everything will send its conversations to notes and n8n.
+Saved, and in use.
+Still to set: N8N_URL.
+  bee-router secret set N8N_URL
+```
+
+`--set` takes `key=value` as often as you need it. A value that reads as JSON is JSON (`true`,
+`20`, `["claude","-p","…"]`), and anything else is text. A preset's private answers can't be given
+with `--set`: you are asked for them, unseen, or you set them afterwards with `secret set`.
 
 `test` and `send` deliver straight to the destination and leave the router's own record alone, so
 they are safe to use while it is running. Save an item to test with
@@ -763,17 +1079,147 @@ running while you are logged out. After editing the config by hand, `systemctl -
 also need a restart. Until the router has read the file again, the console says so and saves
 nothing, because a save would undo the edit.
 
+## HTTP API
+
+The console is a page drawn from a small HTTP interface on the same port, and you can call it
+yourself from a script, a shortcut or another program. It takes and answers JSON. An answer that
+isn't 200 has an `error` in words.
+
+There are three levels:
+
+- **Reading** takes a plain `GET`.
+- **Everyday controls** take a `POST` or `PUT` with `Content-Type: application/json` and the header `X-Bee-Console: 1`. A web page on another site can't send that header without asking first, which keeps a page you visit from pressing the console's buttons.
+- **Owner calls** also take the header `X-Worker-Bee-Key` with a key from `bee-router config-key`. A key lasts 30 minutes, or until the router restarts.
+
+The interface listens on 127.0.0.1 and answers only to the names in `console.allowHosts`. It is for
+you, on your machine or a private network. Don't put it on the internet. Call it by that number
+when a call carries a key. The name `localhost` can also mean the other loopback address, and
+Worker Bee isn't the one listening there.
+
+```sh
+curl -s http://127.0.0.1:4747/api/status
+
+curl -s http://127.0.0.1:4747/api/try \
+  -H 'Content-Type: application/json' -H 'X-Bee-Console: 1' \
+  -d '{"text": "bee work, the Northwind pilot starts Monday"}'
+```
+
+The second one answers where that conversation would go, as the console's **Try it** does:
+
+```text
+{
+  "type": "conversation",
+  "route": "Work",
+  "kind": null,
+  "skip": null,
+  "why": "said \"bee work\"",
+  "decidedBy": "tag",
+  "wouldAskClassifier": false,
+  "destinations": ["drive"],
+  "words": 7,
+  "sentence": "Goes to Work, because you said “bee work”. It is delivered to drive."
+}
+```
+
+### Reading
+
+| Call | What it answers |
+|---|---|
+| `GET /api/status` | What the console shows: `status` (the connection to Bee, open problems, each destination and whether it is set up), `map` (the routes in words), `waiting`, `failed`, `activity`, `override`, `log` |
+| `GET /api/config` | The settings the console's forms change (`about`, `rules`, `bee`, `delivery`, `alerts`) with the routes and kinds, and a `version` |
+| `GET /api/catalog` | What a destination can be: the presets, and the settings of each kind. Nothing of yours is in it |
+| `GET /api/item/<key>` | What Bee holds for one item, by its key (`conversation-123`, `todo-10`). Asked of Bee when you call |
+| `GET /api/bee/locations` | Places you have recorded in, grouped, for choosing a place |
+
+Activity holds titles and what was delivered where. Transcripts are only in `/api/item`.
+
+### Everyday controls
+
+| Call | What it does |
+|---|---|
+| `POST /api/try` | Where something would go: `text`, and optionally `at`, `place`, `type`. Sends nothing and asks no model |
+| `PUT /api/config` | Changes rule settings: `about`, `rules` (`tags`, `schedules`, `places`, `fallback`, `minWords`, `tagWindowWords`), `bee`, `delivery`, `alerts.afterMinutes`. Send `base`, the `version` you read, and a change made elsewhere since is refused with 409 |
+| `POST /api/override` | Pause, or send everything to one route for a while: `mode` (`"skip"` or a route), `minutes` or `until`, `kind`. `{"clear": true}` ends it |
+| `POST /api/resend` | Send a conversation again: `id`, `route`, `kind` |
+| `POST /api/retry` | Try a delivery that was set aside again: `destination`, `key` |
+| `POST /api/dismiss` | Dismiss a problem or a delivery that was set aside: `key` |
+| `POST /api/sweep` | Look at Bee now |
+| `POST /api/check` | Ask each destination whether it answers. No conversation is sent |
+| `POST /api/alert-test` | Send a test alert and close it |
+| `POST /api/hello` | Shows a program on this machine that it has reached the Worker Bee whose `router.lock` it read: send a `nonce`, and the answer is that number's MAC under the lock's key. `bee-router`'s own commands ask this before they send a key or a private value |
+
+### Owner calls
+
+Setting up goes through one address, `POST /api/editor`, with an `action`:
+
+| `action` | What it does |
+|---|---|
+| `read` | The config as written, its `version`, `map`, and `settings`: each private value's name, whether it is set, and what uses it. Never a value |
+| `upsert_destination`, `delete_destination`, `upsert_route`, `delete_route` | One named change, described by `spec`. It answers what the change would do. With `"apply": true` it saves |
+| `set_secret` | Keeps a private value: `name` and `value`, or `values` for several. Only a name that a destination uses |
+| `test_destination` | Sends one made-up item to the destination `name`, for real |
+| `test_route` | As `/api/try`, with the sample in `input`. `"proposal": true` tries what an agent has staged |
+| `preview`, `apply` | The whole file: send `config` and `base`. `preview` answers the changes and a `proof`. `apply` takes the same `config` with that `proof`, and saves |
+| `restore` | Previews the version before the last save, to `apply` |
+| `review`, `dismiss` | Look at what an agent staged, by its `id`, or drop it |
+
+A `spec` has the same fields as the agent's tools, so `worker_bee_upsert_destination` and this call
+take the same thing:
+
+```sh
+KEY=$(bee-router config-key)
+
+curl -s http://127.0.0.1:4747/api/editor \
+  -H 'Content-Type: application/json' -H 'X-Bee-Console: 1' -H "X-Worker-Bee-Key: $KEY" \
+  -d '{"action": "upsert_destination", "spec": {"name": "ideas", "preset": "notes", "values": {"dir": "~/Ideas"}}}'
+```
+
+```text
+{
+  "saved": false,
+  "name": "ideas",
+  "changes": [["destinations", "ideas"]],
+  "summary": ["Adds the destination ideas: files in a folder."],
+  "warnings": [
+    "destinations.ideas: no route sends to it",
+    "Destination changes also affect queued deliveries. Check addresses, programs and file paths."
+  ],
+  "notes": ["destinations.ideas: no route sends to it"],
+  "needs": [],
+  "secrets": []
+}
+```
+
+`summary` is the change in words. `notes` is what the check says that is new with this change, and
+`warnings` is everything it says. `needs` names the private values the change still lacks. Send the
+same body with `"apply": true` and the answer has `"saved": true`.
+
+Two more calls take the owner's key: `POST /api/delete/preview` with a `key` says what deleting an
+item's routed copies would do, and `POST /api/delete` does it (`key`, and optionally `only`,
+`fromBee`, `purge`).
+
+A key in a shell variable is still a key. On your own machine, `bee-router route`, `destination`
+and `secret` do the same work without one.
+
 ## Where things are kept
 
-Beside the config, unless `dataDir` says otherwise:
+Beside the config:
+
+```
+bee-router.json                      the setup: destinations, routes, rules
+.env                                 the private values the config names as ${NAME}, one NAME=value a line
+```
+
+And in the data folder, which is `data` beside the config unless `dataDir` says otherwise:
 
 ```
 data/state.json                      what has been handled, the console's overrides, open problems and alerts
 data/queue/<destination>/<key>.json  an item waiting to be delivered there
 data/failed/<destination>/<key>.json one that was set aside
 data/deliveries.jsonl                one line per delivery, retry and failure
-data/config.previous.json            previous config before the last full editor or MCP save
-data/router.lock                     process ID and private editor key while the router is running
+data/config.previous.json            the config before the last change to a destination, a route or the whole file
+data/router.lock                     process ID and private key while the router is running
+data/open-console.html               the pass "bee-router open" hands your browser. Removed once it is used
 ```
 
 Queued items hold transcripts. Keep the whole data folder private, including the lock and backup.

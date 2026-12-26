@@ -34,6 +34,17 @@ bee-router init --example agent
 It runs as whoever is signed in to Claude Code on that machine, and every conversation is one
 run of the model.
 
+The **Claude Code on this machine** preset writes exactly this destination, with a prompt of yours
+if you give one. In the console, it is under **Destinations → Add a destination**. In a terminal:
+
+```sh
+bee-router destination add agent --preset claude-code --route Everything
+bee-router destination test agent
+```
+
+`--route` names the route that sends to the agent: `bee-router routes` lists yours. The second
+command hands it one made-up conversation, for real, and prints its last line.
+
 To let it act, add exactly the tools the job needs and nothing more. For example, an MCP server
 for your task list and permission to call one tool on it:
 

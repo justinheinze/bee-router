@@ -18,6 +18,18 @@ bee-router init --example webhook
 Put the address in `.env` as `WEBHOOK_URL=https://...`. The address of a hook is usually the only
 thing protecting it, so it belongs there and not in the config.
 
+Already running Worker Bee? Add the hook to the setup you have. In the console, open
+**Destinations**, select **Add a destination** and pick **An automation or your own server**. Or
+in a terminal:
+
+```sh
+bee-router destination add hook --preset webhook --route Everything
+```
+
+You are asked for the address, and it is kept in `.env` as `HOOK_URL`. `--route` names the route
+that sends to the hook. `Everything` is the one a setup has until you write routes of your own, and
+`bee-router routes` lists yours.
+
 Most of these tools want to see one request before they let you build the rest of the flow. Send
 a made-up conversation whenever one asks for a sample:
 

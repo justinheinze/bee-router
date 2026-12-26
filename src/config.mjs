@@ -4,10 +4,10 @@
 // it (or in the environment). The data folder (queue, state, delivery log) is "data" beside the
 // config unless dataDir says otherwise.
 
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, realpathSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { parseEnvFile } from "./template.mjs";
+import { parseEnvFile, setEnvValue } from "./template.mjs";
 import { TYPE_NAMES } from "./items.mjs";
 import { NOTHING, DAYS, routesFor } from "./rules.mjs";
 import { expandHome } from "./proc.mjs";
@@ -228,12 +228,45 @@ export function validate(c) {
   if (errors.length) throw new Error(errors.length === 1 ? errors[0] : `${errors.length} things to fix in the config:\n  - ${errors.join("\n  - ")}`);
 }
 
-/** Settings for ${NAME}: the environment first, then the .env file beside the config. */
+/**
+ * Settings for ${NAME}: the environment first, then the .env file beside the config.
+ * The function it returns also says where a name's value comes from: .where(name) is
+ * "environment", "file" or null.
+ */
 export function settingsFrom(dir, processEnv = process.env) {
   let file = {};
   const path = join(dir, ".env");
   try { file = parseEnvFile(readFileSync(path, "utf8")); } catch {}
-  return (name) => processEnv[name] ?? file[name];
+  const get = (name) => processEnv[name] ?? file[name];
+  get.where = (name) => (processEnv[name] != null ? "environment" : Object.hasOwn(file, name) ? "file" : null);
+  return get;
+}
+
+/**
+ * Keeps private values in the .env file beside the config: { NAME: "value" }. The rest of the file
+ * stays as it is, and the file is left readable by its owner alone. Returns the names it set.
+ *
+ * Worker Bee's own settings (BEE_ROUTER_…) are never written here: they say who owns the console,
+ * so they are changed by hand, by someone who can already edit the file.
+ */
+export function saveSettings(dir, values) {
+  const names = Object.keys(isObject(values) ? values : {});
+  if (!names.length) return [];
+  for (const name of names) {
+    if (/^BEE_ROUTER_/i.test(name)) throw new Error(`${name} is one of Worker Bee's own settings. Change it in the .env file by hand.`);
+  }
+  let path = join(dir, ".env");
+  try { path = realpathSync(path); } catch {}   // a link: what it points at is written, and the link stays
+  let text = "";
+  try { text = readFileSync(path, "utf8"); }
+  catch (e) { if (e.code !== "ENOENT") throw new Error(`Couldn't read ${path}: ${e.message}`); }
+  for (const name of names) text = setEnvValue(text, name, values[name]);
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = join(dirname(path), `.env.${process.pid}-${Math.random().toString(36).slice(2, 7)}.tmp`);
+  writeFileSync(tmp, text, { mode: 0o600 });
+  try { renameSync(tmp, path); }
+  catch (e) { try { unlinkSync(tmp); } catch {} throw new Error(`Couldn't write ${path}: ${e.message}`); }
+  return names;
 }
 
 /** Reads and checks a config file. */

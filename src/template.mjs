@@ -16,7 +16,7 @@ const TOKEN = /\$\$\{|\{\{([^{}]*)\}\}|\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 export class MissingSetting extends Error {
   constructor(name) {
-    super(`${name} isn't set (add ${name}=… to the .env file beside your config, or to the environment)`);
+    super(`${name} isn't set (give it with "bee-router secret set ${name}", or under Destinations in the console)`);
     this.name = "MissingSetting";
     this.setting = name;
   }
@@ -176,5 +176,44 @@ export function parseEnvFile(content) {
     else v = v.replace(/\s+#.*$/, "").trim();
     out[m[1]] = v;
   }
+  return out;
+}
+
+const SETTING_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+// Written bare, these mean the same to every program that reads a .env file. Anything else is quoted.
+const BARE = /^[A-Za-z0-9_@%+=:,./~-]+$/;
+
+/**
+ * The text of a .env file with NAME set to a value. Everything else stays as it was, to the byte:
+ * the other lines, the comments, the line endings. A name that is already there keeps its line
+ * (the last one that sets it, which is the one that counts); a new name goes at the end.
+ */
+export function setEnvValue(content, name, value) {
+  if (typeof name !== "string" || !SETTING_NAME.test(name)) {
+    throw new Error(`"${String(name).slice(0, 40)}" can't be a setting's name. Use letters, digits and "_", not starting with a digit.`);
+  }
+  if (typeof value !== "string" || !value) throw new Error(`${name}: give it a value.`);
+  if (/[\r\n\0]/.test(value)) throw new Error(`${name}: a value is one line.`);
+  if (Buffer.byteLength(value) > 8192) throw new Error(`${name}: that is too long (8 KiB at most).`);
+  const written = BARE.test(value) ? value : !value.includes("'") ? `'${value}'` : !value.includes('"') ? `"${value}"` : `'${value}'`;
+
+  const text = String(content ?? "");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split("\n");   // a "\r" stays on its line, and goes back with it
+  let at = -1;
+  lines.forEach((raw, i) => {
+    const m = raw.trim().match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+    if (m && m[1] === name) at = i;
+  });
+  let out;
+  if (at >= 0) {
+    const raw = lines[at];
+    const lead = raw.match(/^\s*(?:export\s+)?/)[0];
+    lines[at] = `${lead}${name}=${written}${raw.endsWith("\r") ? "\r" : ""}`;
+    out = lines.join("\n");
+  } else {
+    out = `${text}${text && !text.endsWith("\n") ? eol : ""}${name}=${written}${eol}`;
+  }
+  if (parseEnvFile(out)[name] !== value) throw new Error(`${name}: that value can't be kept in a .env file.`);
   return out;
 }

@@ -10,10 +10,12 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, appendFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createEditor } from "./editor.mjs";
+import { overview, tryRoute } from "./setup.mjs";
 import { VERSION } from "./version.mjs";
-import { loadConfig, writeJson, editableView, applyPatch } from "./config.mjs";
+import { loadConfig, writeJson, editableView, applyPatch, settingsFrom, saveSettings } from "./config.mjs";
 import { createBee, isLoginError, isGone, firstLine } from "./bee.mjs";
 import { createClassifier } from "./classify.mjs";
 import { decide, decideSimple, destinationsOf, routesFor, scheduleFor, placeFor } from "./rules.mjs";
@@ -26,6 +28,8 @@ import { adapterFor, readiness, requireSettings } from "./destinations/index.mjs
 import { redact, MissingSetting, references, lookup } from "./template.mjs";
 
 const KIND = /^[A-Za-z0-9][A-Za-z0-9_-]{0,29}$/;
+// Made-up items that ship with the tool, one of each type: what a test sends.
+const SAMPLES = fileURLToPath(new URL("../samples/", import.meta.url));
 const list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const jobFiles = (dir) => list(dir).filter((x) => x.endsWith(".json") && !x.startsWith(".")).sort();
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } };
@@ -1083,7 +1087,30 @@ export function createRouter(loaded, {
     };
   }
 
-  const editor = createEditor(loaded, () => ({ raw, cfg, env, fileChanged: fileChanged(), health: healthSummary }), saveConfig);
+  // ---------------------------------------------------------------- private values
+  // What a destination writes as ${NAME}: an address, a token. Kept in the .env file beside the
+  // config. They can be set from the console and are never read back out: only whether each is set.
+
+  function settingsView() {
+    const usedBy = new Map();
+    for (const [name, d] of Object.entries(cfg.destinations)) {
+      for (const s of references(d).settings) usedBy.set(s, [...(usedBy.get(s) ?? []), name]);
+    }
+    return [...usedBy].map(([name, by]) => ({ name, set: Boolean(env(name)), where: env.where?.(name) ?? null, usedBy: by }));
+  }
+
+  /** Keeps private values and takes them into use at once: what was waiting for one is tried again. */
+  function setSettings(values) {
+    const names = saveSettings(configDir, values);
+    env = settingsFrom(configDir, loaded.processEnv ?? process.env);
+    log(`private value${names.length === 1 ? "" : "s"} saved: ${names.join(", ")}`);
+    refreshDestinations();
+    drain().catch((e) => log(`drain failed: ${e.message}`));
+    return names;
+  }
+
+  const editor = createEditor(loaded, () => ({ raw, cfg, env, fileChanged: fileChanged(), health: healthSummary }), saveConfig,
+    { setSettings, settingsView, testDestination: (name, options) => testDestination(name, options) });
 
   /** Reads the config file and its .env again (after an edit by hand). */
   function reload() {
@@ -1606,6 +1633,38 @@ export function createRouter(loaded, {
     return out;
   }
 
+  /**
+   * Sends one made-up item to one destination, now, the way a real one would go: it proves the
+   * address, the program or the folder. Nothing is queued or tried again, and the feed is left alone.
+   * type: which made-up item (conversation, todo, journal, daily, fact). Left out, one the
+   * destination's routes take.
+   */
+  function testDestination(name, { type = null } = {}) {
+    if (!Object.hasOwn(cfg.destinations, name)) {
+      throw new Error(`${name || "That"} isn't one of your destinations (${Object.keys(cfg.destinations).join(", ") || "none yet"}).`);
+    }
+    const routes = Object.keys(cfg.routes).filter((r) => cfg.routes[r].to.some((t) => (typeof t === "string" ? t : t.destination) === name));
+    if (!routes.length && cfg.alerts.to.includes(name)) throw new Error(`${name} takes alerts, not items. Send a test alert instead.`);
+    const takes = [...new Set(routes.flatMap((r) => cfg.routes[r].on))];
+    const sample = type ?? (!takes.length || takes.includes("conversation") ? "conversation" : takes[0]);
+    if (!Object.hasOwn(TYPES, sample)) throw new Error(`"${sample}" isn't something Bee has (${Object.keys(TYPES).join(", ")}).`);
+    if (takes.length && !takes.includes(sample)) throw new Error(`${name} doesn't get ${TYPES[sample].plural}: its routes take ${takes.join(", ")}.`);
+    const input = JSON.parse(readFileSync(join(SAMPLES, `${sample}.json`), "utf8"));
+    const item = sample === "conversation" ? (input.conversation ?? input.item ?? input) : input.item;
+    const route = routes.find((r) => cfg.routes[r].on.includes(sample)) ?? routes[0] ?? "Test";
+    const why = "a test";
+    const decision = sample === "conversation"
+      ? { route, kind: null, kindHint: null, why, schedule: null, place: null, words: wordCount(utterances(item)) }
+      : { route, why };
+    const key = keyOf(sample, item.id);
+    const job = { key, type: sample, id: String(item.id), queuedAt: new Date(now()).toISOString(), resend: false, decision: compact(decision), item };
+    return busy(async () => {
+      const [res] = await deliverPlan({ key, job, deliveries: [{ destination: name }] });
+      log(`test ${TYPES[sample].label} → ${name}: ${res.delivered ? "delivered" : `failed (${res.error})`}`);
+      return { ...res, sent: { type: sample, label: TYPES[sample].label, title: String(item.short_summary ?? item.text ?? item.summary ?? "").slice(0, 200) } };
+    });
+  }
+
   /** Where the latest finished conversations would go. Sends nothing, records nothing. */
   async function dryRun(limit = 5) {
     const { conversations = [] } = await bee.json("conversations", "list", "--limit", String(limit));
@@ -1710,6 +1769,8 @@ export function createRouter(loaded, {
         const to = [...new Set(cfg.routes[name].to.map((t) => (typeof t === "string" ? t : t.destination)))];
         return { name, on: cfg.routes[name].on, to, ready: to.every((n) => readyNames.has(n)), missing: to.filter((n) => !readyNames.has(n)) };
       }),
+      // The same routes as a picture: what brings a conversation to each, and where each delivers.
+      map: overview(cfg, dests),
       kinds,
       quick: cfg.console.quick,
       classifier: cfg.rules.classifier.type,
@@ -1728,6 +1789,8 @@ export function createRouter(loaded, {
     config: () => configView(),
     updateConfig, sweep: () => sweep(), retry, resend, dismiss, planDelete, deleteItem, setOverride, getConversation, getItem, getBeeLocations,
     checkDestinations: (o) => checkDestinations(o),
+    tryRoute: (input) => tryRoute(cfg, input, status.destinations.length ? status.destinations : refreshDestinations()),
+    settingsView, setSettings, testDestination,
     // for the command line
     start, once, stop, reload, init, lock, unlock, bee, plan, deliverPlan, dryRun, alertTest, drain, probeFollowUps, checkAlerts,
     // for tests

@@ -78,7 +78,18 @@ What matters in that route:
 
 ## 2. The destination
 
-In `.env` beside the router's config:
+The quick way is the **Hermes Agent** preset, which writes the destination shown below. In the
+console, open **Destinations**, select **Add a destination** and pick **Hermes Agent**. Or in a
+terminal:
+
+```sh
+bee-router destination add hermes --preset hermes --route Personal
+```
+
+You are asked for the route's secret, and it is kept in `.env` as `HERMES_WEBHOOK_SECRET`.
+`--route` names the route that sends to Hermes: use one of yours.
+
+By hand, it is this. In `.env` beside the router's config:
 
 ```
 HERMES_WEBHOOK_SECRET=the same secret

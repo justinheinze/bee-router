@@ -1,33 +1,125 @@
 // Full configuration is an owner operation. A destination can run a program.
-// The running router owns the only writer. The browser and stdio bridge both
-// speak to it. Only the local CLI reads the key from the private process lock.
+// The running router owns the only writer. The browser, the command line and the stdio bridge
+// all speak to it. Only the local CLI reads the key from the private process lock.
+//
+// Three roles. The owner (a key from the CLI, or the trusted Tailscale login) reads everything and
+// saves. An agent reads a view without addresses, programs or secrets and can only propose: the
+// owner reviews and saves. A writer is an agent the owner started with --allow-write: it may save
+// what it proposed. Private values (the .env file) are the owner's alone, and are never read back.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, rmSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { normalize, inspect, editableView, writeJson } from "./config.mjs";
-import { schema, check } from "./schema.mjs";
+import { normalize, editableView, writeJson } from "./config.mjs";
 import { references } from "./template.mjs";
-import { decide, decideSimple, destinationsOf, routesFor } from "./rules.mjs";
-import { TYPE_NAMES } from "./items.mjs";
+import { SETUP_ACTIONS, catalog, draftFor, hintsOf, overview, review, tryRoute } from "./setup.mjs";
 
 const lifetime = 30 * 60_000;
+const ticketLife = 60_000;
+/** The page `bee-router open` writes into the data folder to hand its pass to the browser. */
+export const OPEN_PAGE = "open-console.html";
 const sign = (key, text) => createHmac("sha256", key).update(text).digest("base64url");
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const object = x => x !== null && typeof x === "object" && !Array.isArray(x);
 const conflict = message => Object.assign(new Error(message), { conflict: true });
+const matches = (given, expected) => {
+  const a = Buffer.from(String(given)), b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
 
-export function accessFor(loaded, role) {
+/** Whether two paths name one file. A folder reached through a link has two spellings, and both are the same config. */
+const sameFile = (a, b) => {
+  if (a === b) return true;
+  try { return realpathSync(a) === realpathSync(b); } catch { return false; }
+};
+
+/** Where the running router listens, and its key. Only someone who can read its private lock file gets here. */
+function running(loaded) {
   let lock;
   try {
     lock = JSON.parse(readFileSync(join(loaded.dataDir, "router.lock"), "utf8"));
     process.kill(lock.pid, 0);
-    if (lock.editor?.path !== loaded.path || !lock.editor?.port) throw new Error();
+    if (typeof lock.editor?.path !== "string" || !sameFile(lock.editor.path, loaded.path) || !lock.editor.port) throw new Error();
   } catch {
     throw new Error("Start Worker Bee with the console enabled on this machine and check --config.");
   }
-  const { key, port, host } = lock.editor;
+  return lock.editor;
+}
+
+export function accessFor(loaded, role) {
+  const { key, port, host } = running(loaded);
   const grant = `${role}.${Date.now() + lifetime}`;
   return { port, host, token: `${grant}.${sign(key, grant)}` };
+}
+
+/**
+ * How this machine reaches a console that listens on `host`: by number, never by the name
+ * "localhost". The console holds one loopback address. Under the name, a browser or a program may
+ * try the other one first, and whatever had taken that one would be handed what was meant for us.
+ */
+export const reach = (host) => (host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "[::1]" : String(host).includes(":") ? `[${host}]` : String(host));
+
+const greeting = (nonce) => `hello.${nonce}`;
+
+/**
+ * Reaches the running router, and makes sure that it is the one: before anything else is sent,
+ * what answers on the port has to show it is the router whose lock was read. It is given a random
+ * number, and answers with that number's MAC under the lock's key. A lock can outlive its router.
+ * Whatever else sits on the port by then is told nothing (no key, no pass, no private value), and
+ * nothing it says is passed on. Returns how to ask the router for more.
+ */
+async function reached(loaded) {
+  const { key, port, host } = running(loaded);
+  const at = `${reach(host)}:${port}`;
+  const post = async (path, body, headers, limit) => {
+    let res;
+    try {
+      res = await fetch(`http://${at}${path}`, {
+        method: "POST", redirect: "error", ...(limit ? { signal: AbortSignal.timeout(limit) } : {}),
+        headers: { "Content-Type": "application/json", "X-Bee-Console": "1", ...headers },
+        body: JSON.stringify(body),
+      });
+    } catch (e) {
+      throw new Error(e?.name === "TimeoutError" ? `Worker Bee took too long to answer on ${at}.`
+        : `Worker Bee isn't answering on ${at}, though its lock file says it is running. Start it again, then run this again.`);
+    }
+    let data = null;
+    try { data = await res.json(); } catch {}
+    return { res, data };
+  };
+  const nonce = randomBytes(18).toString("base64url");
+  const hello = await post("/api/hello", { nonce }, {}, 5000);
+  if (hello.res.status === 404) throw new Error("The Worker Bee that is running is older than this command. Restart it, then run this again.");
+  if (!hello.res.ok || typeof hello.data?.proof !== "string" || !matches(hello.data.proof, sign(key, greeting(nonce)))) {
+    throw new Error(`What answers on ${at} isn't the Worker Bee this config belongs to, so nothing was sent to it. If Worker Bee stopped without tidying up, start it again.`);
+  }
+  return { key, post };
+}
+
+/** Throws, in words, unless the router this config belongs to is running and answering. */
+export async function checkRouter(loaded) {
+  await reached(loaded);
+}
+
+/**
+ * Asks the running router for one thing, as `role`, and returns its answer. Nothing is sent before
+ * the router has shown that it is the one (see reached).
+ * timeoutMs: how long the answer may take; null for as long as it takes (a real delivery can).
+ */
+export async function askRouter(loaded, role, endpoint, payload, { timeoutMs = 10_000 } = {}) {
+  const { key, post } = await reached(loaded);
+  const grant = `${role}.${Date.now() + lifetime}`;
+  const { res, data } = await post(endpoint, payload, { "X-Worker-Bee-Key": `${grant}.${sign(key, grant)}` }, timeoutMs);
+  if (!res.ok) throw Object.assign(new Error(data?.error ?? `HTTP ${res.status}`), { status: res.status, data });
+  return data;
+}
+
+/**
+ * A pass that opens the console as its owner: good for a minute and for one use. The page trades
+ * it for a key, so the pass itself is of no use to whoever finds it afterwards.
+ */
+export function ticketFor(loaded) {
+  const { key, port, host } = running(loaded);
+  const grant = `ticket.${Date.now() + ticketLife}.${randomBytes(12).toString("base64url")}`;
+  return { port, host, ticket: `${grant}.${sign(key, grant)}` };
 }
 
 // Set a field without replacing siblings. A path is an array so names can contain dots.
@@ -60,19 +152,6 @@ function patched(raw, edits) {
   return draft;
 }
 
-function differences(before, after, path = [], out = []) {
-  if (same(before, after)) return out;
-  if (object(before) && object(after)) {
-    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-    for (const k of keys) differences(Object.hasOwn(before, k) ? before[k] : undefined,
-      Object.hasOwn(after, k) ? after[k] : undefined, [...path, k], out);
-    if (same(Object.keys(before).sort(), Object.keys(after).sort()) && !same(Object.keys(before), Object.keys(after))) {
-      out.push({ path, order: true, before: Object.keys(before), after: Object.keys(after) });
-    }
-  } else out.push({ path, before, after });
-  return out;
-}
-
 function forAgent(cfg) {
   return {
     ...editableView(cfg), routes: cfg.routes, kinds: cfg.kinds, timeZone: cfg.timeZone,
@@ -82,231 +161,16 @@ function forAgent(cfg) {
   };
 }
 
-const padHours = (h) => (typeof h === "string"
-  ? h.trim().replace(/^(\d):(\d\d)-(\d):(\d\d)$/, "0$1:$2-0$3:$4")
-      .replace(/^(\d):(\d\d)-(\d\d):(\d\d)$/, "0$1:$2-$3:$4")
-      .replace(/^(\d\d):(\d\d)-(\d):(\d\d)$/, "$1:$2-0$3:$4")
-  : h);
-
-const normPhrase = (s) => String(s ?? "").toLowerCase().trim().replace(/\s+/g, " ");
+const OWNER_ONLY = "Private values are the owner's to set: in the console under Destinations, or with \"bee-router secret set NAME\". They never go through an agent.";
 
 /**
- * High-level route builder for natural-language MCP calls.
- * Preserves existing implicit routes on starter configs, merges tags/schedules/places instead of
- * overwriting them, and sets rules.fallback automatically when going from 1 to 2+ conversation routes.
+ * current: () => { raw, cfg, env, fileChanged, health } as the router holds them now.
+ * save: (raw, cfg, source) writes the config and takes it into use.
+ * does: what else the router does for the owner:
+ *   setSettings(values) keeps private values, settingsView() lists them without their values,
+ *   testDestination(name, { type }) sends one made-up item.
  */
-function buildUpsertRoute(raw, cfg, spec) {
-  if (!object(spec) || typeof spec.name !== "string" || !spec.name.trim()) {
-    throw new Error("Provide a non-empty route name.");
-  }
-  const name = spec.name.trim();
-  const draft = structuredClone(raw);
-  draft.destinations = object(draft.destinations) ? draft.destinations : {};
-
-  // Starter configs omit "routes" (normalize() synthesizes Everything). Materialize it before
-  // adding a new route so the user's existing destination keeps working.
-  const prevConvRoutes = routesFor(cfg, "conversation");
-  if (!object(draft.routes) || !Object.keys(draft.routes).length) {
-    const existingTo = Object.keys(cfg.destinations).filter((d) => !cfg.alerts.to.includes(d));
-    draft.routes = existingTo.length && name !== "Everything" ? { Everything: { to: existingTo } } : {};
-  }
-
-  // Resolve destinations: existing names, { destination, kinds }, or inline { name, type, ... } definitions.
-  const existingRoute = draft.routes[name];
-  let toList = null;
-  if (spec.destination !== undefined) {
-    const items = Array.isArray(spec.destination) ? spec.destination : [spec.destination];
-    if (!items.length) throw new Error("destination: provide at least one destination name or definition.");
-    toList = [];
-    for (const item of items) {
-      if (typeof item === "string") {
-        toList.push(item);
-      } else if (object(item) && typeof item.type === "string") {
-        const destName = typeof item.name === "string" && item.name.trim() ? item.name.trim() : name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "dest";
-        const { name: _drop, kinds, ...destBody } = item;
-        draft.destinations[destName] = destBody;
-        toList.push(Array.isArray(kinds) && kinds.length ? { destination: destName, kinds } : destName);
-      } else if (object(item) && typeof item.destination === "string") {
-        toList.push(item);
-      } else {
-        throw new Error('destination: pass an existing destination name, or an object with "name" and "type" (e.g. { "name": "ideas", "type": "file", "dir": "~/Ideas" }).');
-      }
-    }
-  } else if (!existingRoute) {
-    throw new Error("New routes need a destination (an existing destination name or a new { name, type, ... } definition).");
-  }
-
-  const prevObj = object(existingRoute) ? existingRoute : existingRoute != null ? { to: existingRoute } : {};
-  const nextRoute = { ...prevObj };
-  if (toList) nextRoute.to = toList.length === 1 ? toList[0] : toList;
-  if (spec.description !== undefined) {
-    if (spec.description === null || spec.description === "") delete nextRoute.description;
-    else nextRoute.description = String(spec.description);
-  }
-  if (spec.on !== undefined) {
-    const on = (Array.isArray(spec.on) ? spec.on : [spec.on]).map(String);
-    nextRoute.on = on.length === 1 && on[0] === "conversation" ? undefined : on;
-    if (nextRoute.on === undefined) delete nextRoute.on;
-  }
-  draft.routes[name] = nextRoute;
-
-  // Merge tags, schedules, places cleanly without wiping existing rules.
-  const ensureRules = () => { if (!object(draft.rules)) draft.rules = {}; return draft.rules; };
-  if (Array.isArray(spec.tags) && spec.tags.length) {
-    const rules = ensureRules();
-    const list = Array.isArray(rules.tags) ? rules.tags.map((t) => structuredClone(t)) : [];
-    for (const rawTag of spec.tags) {
-      let phrases, kind;
-      if (typeof rawTag === "string") {
-        phrases = [rawTag.trim()].filter(Boolean);
-      } else if (object(rawTag)) {
-        const rawList = Array.isArray(rawTag.phrases) ? rawTag.phrases : rawTag.phrase != null ? [rawTag.phrase] : [];
-        phrases = rawList.map((p) => String(p ?? "").trim()).filter(Boolean);
-        if (rawTag.kind != null && rawTag.kind !== "") kind = String(rawTag.kind);
-      } else {
-        throw new Error('Each tag must be a phrase string or { "phrases": [...], "kind": "..." }.');
-      }
-      if (!phrases.length) throw new Error("Each tag needs at least one non-empty phrase.");
-      const sameKey = (t) => t?.route === name && !t?.skip && (t?.kind ?? null) === (kind ?? null);
-      const existing = list.find(sameKey);
-      if (existing && Array.isArray(existing.phrases)) {
-        for (const p of phrases) {
-          if (!existing.phrases.some((e) => normPhrase(e) === normPhrase(p))) existing.phrases.push(p);
-        }
-      } else {
-        list.push({ phrases, route: name, ...(kind ? { kind } : {}) });
-      }
-    }
-    rules.tags = list;
-  }
-  if (Array.isArray(spec.schedules) && spec.schedules.length) {
-    const rules = ensureRules();
-    const list = Array.isArray(rules.schedules) ? [...rules.schedules] : [];
-    for (const rawSched of spec.schedules) {
-      if (!object(rawSched) || typeof rawSched.name !== "string" || !rawSched.name.trim()) throw new Error("Each schedule needs a name.");
-      const entry = { ...rawSched, name: rawSched.name.trim(), route: name };
-      if (entry.hours != null) entry.hours = padHours(entry.hours);
-      const idx = list.findIndex((s) => s?.name === entry.name);
-      if (idx >= 0) list[idx] = entry; else list.push(entry);
-    }
-    rules.schedules = list;
-  }
-  if (Array.isArray(spec.places) && spec.places.length) {
-    const rules = ensureRules();
-    const list = Array.isArray(rules.places) ? [...rules.places] : [];
-    for (const rawPlace of spec.places) {
-      if (!object(rawPlace) || typeof rawPlace.name !== "string" || !rawPlace.name.trim()) throw new Error("Each place needs a name.");
-      const entry = { ...rawPlace, name: rawPlace.name.trim(), route: name };
-      const idx = list.findIndex((p) => p?.name === entry.name);
-      if (idx >= 0) list[idx] = entry; else list.push(entry);
-    }
-    rules.places = list;
-  }
-
-  // Fallback handling: explicit value wins; otherwise when expanding from 1 -> 2+ conversation routes,
-  // default fallback to the existing conversation route so routing never fails validation.
-  if (spec.fallback !== undefined) {
-    ensureRules().fallback = spec.fallback;
-  } else {
-    const nextConvRoutes = routesFor(normalize(draft), "conversation");
-    if (nextConvRoutes.length > 1 && (!object(draft.rules) || draft.rules.fallback === undefined)) {
-      const keep = prevConvRoutes.find((r) => nextConvRoutes.includes(r)) ?? nextConvRoutes[0];
-      ensureRules().fallback = keep;
-    }
-  }
-  return draft;
-}
-
-/** High-level route removal that cleans up dangling tags, schedules, places, quick buttons, and fallback. */
-function buildDeleteRoute(raw, cfg, spec) {
-  if (!object(spec) || typeof spec.name !== "string" || !spec.name.trim()) {
-    throw new Error("Provide the route name to delete.");
-  }
-  const name = spec.name.trim();
-  const draft = structuredClone(raw);
-  if (!object(draft.routes) || !Object.hasOwn(draft.routes, name)) {
-    throw new Error(`Route "${name}" isn't defined in the config.`);
-  }
-  const destsOf = (r) => {
-    const t = object(r) ? r.to : r;
-    return (Array.isArray(t) ? t : t ? [t] : []).map((x) => (typeof x === "string" ? x : x?.destination)).filter(Boolean);
-  };
-  const removedDests = destsOf(draft.routes[name]);
-  delete draft.routes[name];
-
-  if (spec.removeRules !== false && object(draft.rules)) {
-    for (const listKey of ["tags", "schedules", "places"]) {
-      if (Array.isArray(draft.rules[listKey])) {
-        draft.rules[listKey] = draft.rules[listKey].filter((x) => x?.route !== name);
-      }
-    }
-  }
-  if (object(draft.console) && Array.isArray(draft.console.quick)) {
-    draft.console.quick = draft.console.quick.filter((q) => q?.route !== name);
-  }
-  if (spec.removeUnusedDestinations === true && object(draft.destinations)) {
-    const used = new Set([
-      ...Object.values(draft.routes).flatMap(destsOf),
-      ...(Array.isArray(draft.alerts?.to) ? draft.alerts.to : draft.alerts?.to ? [draft.alerts.to] : []),
-    ]);
-    for (const d of removedDests) if (!used.has(d)) delete draft.destinations[d];
-  }
-
-  const remainingConv = routesFor(normalize(draft), "conversation");
-  if (spec.fallback !== undefined) {
-    if (!object(draft.rules)) draft.rules = {};
-    draft.rules.fallback = spec.fallback;
-  } else if (object(draft.rules) && draft.rules.fallback === name) {
-    draft.rules.fallback = remainingConv.length === 1 ? remainingConv[0] : null;
-  }
-  return draft;
-}
-
-/** Deterministic dry-run of routing rules (active config or pending proposal) for an agent to verify its work. */
-async function simulateRoute(targetCfg, input) {
-  const type = String(input?.type ?? "conversation");
-  if (!TYPE_NAMES.includes(type)) throw new Error(`type must be one of ${TYPE_NAMES.join(", ")}.`);
-  if (type !== "conversation") {
-    const routes = decideSimple(type, targetCfg);
-    const destinations = [...new Set(routes.flatMap((r) => destinationsOf(targetCfg, r, null)))];
-    return { type, routes, route: routes[0] ?? null, kind: null, skip: routes.length ? null : `no route takes ${type}`, why: routes.length ? `every ${type}` : "no route matches this type", destinations };
-  }
-  const nowMs = input?.at ? Date.parse(input.at) : Date.now();
-  if (!Number.isFinite(nowMs)) throw new Error('at: provide a valid ISO timestamp (e.g. "2027-03-02T14:30:00Z").');
-  const text = String(input?.transcript ?? input?.summary ?? input?.title ?? "").trim();
-  const c = {
-    id: 0,
-    start_time: nowMs - 60_000,
-    end_time: nowMs,
-    state: "COMPLETED",
-    short_summary: String(input?.title ?? (text.slice(0, 80) || "Sample conversation")),
-    summary: String(input?.summary ?? text),
-    primary_location: input?.lat != null && input?.lng != null
-      ? { latitude: Number(input.lat), longitude: Number(input.lng), address: String(input?.address ?? "") }
-      : input?.address ? { address: String(input.address) } : null,
-    transcriptions: text ? [{ id: 1, realtime: false, utterances: [{ id: 1, spoken_at: nowMs - 30_000, speaker: "User", text }] }] : [],
-  };
-  // Use a stub classifier so simulation is instant & offline, while reporting if the real classifier would be called.
-  let wouldAskClassifier = false;
-  const classifier = targetCfg.rules.classifier?.type && targetCfg.rules.classifier.type !== "none"
-    ? async () => { wouldAskClassifier = true; return null; }
-    : null;
-  const r = await decide(c, { cfg: targetCfg, classifier, nowMs });
-  const kind = r.kind ?? r.kindHint ?? null;
-  const destinations = r.skip ? [] : destinationsOf(targetCfg, r.route, kind);
-  return {
-    type,
-    route: r.route ?? null,
-    kind,
-    skip: r.skip ?? null,
-    why: r.why ?? null,
-    wouldAskClassifier,
-    destinations,
-    words: r.words,
-  };
-}
-
-export function createEditor(loaded, current, save) {
+export function createEditor(loaded, current, save, does = {}) {
   const key = randomBytes(32).toString("base64url");
   const backup = join(loaded.dataDir, "config.previous.json");
   let proposal;
@@ -314,9 +178,24 @@ export function createEditor(loaded, current, save) {
   function authorize(token) {
     const [role, until, mac, extra] = String(token ?? "").split(".");
     if (extra !== undefined || !mac || !["owner", "agent", "writer"].includes(role) || !(Number(until) > Date.now())) return null;
-    const expected = Buffer.from(sign(key, role + "." + until));
-    const actual = Buffer.from(mac);
-    return actual.length === expected.length && timingSafeEqual(actual, expected) ? role : null;
+    return matches(mac, sign(key, role + "." + until)) ? role : null;
+  }
+
+  // Passes that were traded in, until they would have ended anyway.
+  const spent = new Map();
+  /** Trades a pass from `bee-router open` for an owner's key. Once: a pass seen twice is refused. */
+  function redeem(ticket) {
+    const now = Date.now();
+    for (const [mac, ends] of spent) if (ends <= now) spent.delete(mac);
+    const [role, until, nonce, mac, extra] = String(ticket ?? "").split(".");
+    const ends = Number(until);
+    if (extra !== undefined || role !== "ticket" || !nonce || !mac || !(ends > now) || ends > now + 2 * ticketLife) return null;
+    if (!matches(mac, sign(key, `ticket.${until}.${nonce}`)) || spent.has(mac)) return null;
+    spent.set(mac, ends);
+    // The page that carried it here has done its work, and the pass in it is spent.
+    try { rmSync(join(loaded.dataDir, OPEN_PAGE), { force: true }); } catch {}
+    const grant = `owner.${now + lifetime}`;
+    return { key: `${grant}.${sign(key, grant)}`, until: now + lifetime };
   }
 
   function pending() {
@@ -329,9 +208,13 @@ export function createEditor(loaded, current, save) {
     if (fileChanged) throw conflict("The file changed on disk. Reload the router before editing.");
     const version = sign(key, JSON.stringify(raw));
     const owner = role === "owner";
+    const action = body?.action;
     if (proposal && (proposal.base !== version || proposal.expires <= Date.now())) proposal = null;
-    if (owner && body.action === "status") return { version, proposal: proposal?.id };
-    if (body.action === "health") {
+    const destinations = () => health?.().destinations ?? [];
+
+    // ------------------------------------------------ reading, trying and checking: nothing changes
+    if (owner && action === "status") return { version, proposal: proposal?.id };
+    if (action === "health") {
       return {
         version,
         canApply: role === "writer" || owner,
@@ -339,78 +222,115 @@ export function createEditor(loaded, current, save) {
         ...(health ? health() : {}),
       };
     }
-    if (body.action === "test_route") {
+    if (action === "test_route") {
       const useProposal = body.proposal === true || (body.proposal !== false && Boolean(proposal));
       const targetCfg = useProposal && proposal ? normalize(proposal.draft) : cfg;
-      const result = await simulateRoute(targetCfg, body.input ?? {});
+      const result = await tryRoute(targetCfg, body.input ?? {}, useProposal && proposal ? [] : destinations());
       return { tested: useProposal && proposal ? "proposal" : "active", ...result };
     }
-    if (body.action === "read") {
-      return owner ? { version, config: raw, hasBackup: existsSync(backup), proposal: proposal?.id }
-        : { version, config: forAgent(cfg), canApply: role === "writer" };
+    if (action === "read") {
+      const map = overview(cfg, destinations());
+      return owner
+        ? { version, config: raw, hasBackup: existsSync(backup), proposal: proposal?.id, path: loaded.path, settings: does.settingsView?.() ?? [], map }
+        : { version, config: forAgent(cfg), canApply: role === "writer", map };
     }
-    if (body.base !== version) throw conflict("The configuration changed. Reload it and review the new version.");
-    if (body.action === "dismiss" && owner && proposal && body.id === proposal.id) {
+    if (action === "catalog") return catalog();
+
+    // ------------------------------------------------ the owner's own: private values, and a real delivery
+    if (action === "settings") {
+      if (!owner) throw new Error(OWNER_ONLY);
+      return { settings: does.settingsView?.() ?? [] };
+    }
+    if (action === "set_secret") {
+      if (!owner) throw new Error(OWNER_ONLY);
+      const values = object(body.values) ? body.values : typeof body.name === "string" ? { [body.name]: body.value } : null;
+      if (!values || !Object.keys(values).length) throw new Error("Name the value to set.");
+      // Only what a destination asks for: this is not a way to write arbitrary settings into the file.
+      const used = references(raw.destinations).settings;
+      for (const name of Object.keys(values)) {
+        if (!used.has(name)) throw new Error(`No destination uses \${${name}}, so there is nothing to keep under that name.`);
+      }
+      const names = does.setSettings(values);
+      return { saved: true, names, settings: does.settingsView() };
+    }
+    if (action === "test_destination") {
+      if (!owner && role !== "writer") {
+        throw new Error("A test delivers a made-up item for real, so it is the owner's to send: in the console under Destinations, or with \"bee-router destination test <name>\".");
+      }
+      return does.testDestination(String(body.name ?? ""), { type: body.type ?? null });
+    }
+
+    // ------------------------------------------------ changes
+    const setup = SETUP_ACTIONS.includes(action);
+    // What the owner asks for by name ("add this destination") is made to the config as it is now,
+    // so it needs no version to be made to. Everything else was written against one, and says which.
+    if (!(owner && setup && body.base == null) && body.base !== version) throw conflict("The configuration changed. Reload it and review the new version.");
+    if (action === "dismiss" && owner && proposal && body.id === proposal.id) {
       proposal = null;
       return { dismissed: true };
     }
-    let draft;
-    const isPropose = ["propose", "upsert_route", "delete_route"].includes(body.action);
-    if (body.action === "propose" && !owner) draft = patched(raw, body.edits);
-    else if (body.action === "upsert_route" && !owner) draft = buildUpsertRoute(raw, cfg, body.routeSpec);
-    else if (body.action === "delete_route" && !owner) draft = buildDeleteRoute(raw, cfg, body.routeSpec);
-    else if (body.action === "restore" && owner) draft = JSON.parse(readFileSync(backup, "utf8"));
-    else if ((body.action === "review" && owner) || (body.action === "commit" && role === "writer")) {
-      if (!proposal || body.id !== proposal.id || (!owner && !proposal.writable)) {
+    let draft, secrets = {}, named, hints = {};
+    if (setup) {
+      // An agent setting things up takes several steps: a destination, then the route that sends to
+      // it. Each is added to what it has already staged, so the owner reviews one proposal, whole.
+      // Only its own: what a review-only agent left for the owner is never built on by one that may
+      // save, or its next save would carry in a change nobody with the right to make it had made.
+      const from = !owner && proposal?.by === role && body.replace !== true ? proposal.draft : raw;
+      const made = draftFor(action, from, from === raw ? cfg : normalize(from), body.spec ?? body.routeSpec, { takeSecrets: owner });
+      ({ draft } = made);
+      secrets = made.secrets ?? {};
+      named = made.name;
+      hints = hintsOf(action, made);
+      // A rename staged in an earlier step is still one, and one renamed twice was renamed once, from its first name.
+      const before = from === raw ? null : proposal.renamed;
+      if (before) hints.renamed = !hints.renamed ? before : before[1] === hints.renamed[0] ? [before[0], hints.renamed[1]] : hints.renamed;
+    } else if (action === "propose" && !owner) draft = patched(raw, body.edits);
+    else if (action === "restore" && owner) draft = JSON.parse(readFileSync(backup, "utf8"));
+    else if ((action === "review" && owner) || (action === "commit" && role === "writer")) {
+      if (!proposal || body.id !== proposal.id || (!owner && proposal.by !== "writer")) {
         throw conflict("This proposal expired or was replaced. Preview the edits again.");
       }
       draft = proposal.draft;
-    } else if (owner && ["preview", "apply"].includes(body.action)) draft = body.config;
+      hints = { renamed: proposal.renamed };
+    } else if (owner && ["preview", "apply"].includes(action)) draft = body.config;
     else throw new Error("Unsupported editor action.");
 
-    if (!object(draft) || Buffer.byteLength(JSON.stringify(draft)) > 240 * 1024) throw new Error("Use a JSON object no larger than 240 KiB.");
-    const errors = check(draft, schema);
-    if (errors.length) throw new Error(errors.slice(0, 6).join("\n"));
-    const next = normalize(draft);
-    const report = inspect(next);
-    if (report.errors.length) throw new Error(report.errors.slice(0, 6).join("\n"));
-    if (next.dataDir !== cfg.dataDir || !same(next.bee.command, cfg.bee.command) ||
-        ["enabled", "port", "host", "allowHosts"].some(k => !same(next.console[k], cfg.console[k]))) {
-      throw new Error("Change dataDir, bee.command or console network settings on disk and restart Worker Bee.");
-    }
-
-    const changes = differences(raw, draft);
-    const warnings = report.warnings;
-    for (const name of references(draft.destinations).settings) if (!env(name)) warnings.push(`${name} is missing. Deliveries that need it will wait.`);
-    if (changes.some(c => c.path[0] === "destinations")) {
-      warnings.push("Destination changes also affect queued deliveries. Check addresses, programs and file paths.");
-    }
-    if (!same(cfg.routes, next.routes)) {
-      for (const [name, route] of Object.entries(next.routes)) {
-        if (same(cfg.routes[name], route)) continue;
-        const names = route.to.map(t => typeof t === "string" ? t : t.destination);
-        warnings.push(name + " will route " + route.on.join(", ") + " to " + names.join(", ") + ".");
-      }
-      for (const name of Object.keys(cfg.routes)) {
-        if (!Object.hasOwn(next.routes, name)) warnings.push(name + " will no longer be a route.");
-      }
-    }
+    // Checked against what is in use now, whatever it was built on. A value that comes with the change counts as set.
+    const valueOf = (name) => (Object.hasOwn(secrets, name) ? secrets[name] : env(name));
+    const { next, changes, warnings, notes, summary, needs } = review(raw, cfg, draft, valueOf, hints);
     const proof = sign(key, version + JSON.stringify(draft));
-    if (isPropose) {
+
+    if (!owner && (setup || action === "propose")) {
       if (!changes.length) throw new Error("No settings would change.");
-      proposal = { id: randomBytes(16).toString("hex"), base: version, draft, writable: role === "writer", expires: Date.now() + lifetime };
-      return { id: proposal.id, expires: proposal.expires, changes: changes.map(c => c.path), warnings, saved: false };
+      proposal = { id: randomBytes(16).toString("hex"), base: version, draft, by: role, expires: Date.now() + lifetime, renamed: hints.renamed ?? null };
+      return { id: proposal.id, expires: proposal.expires, changes: changes.map(c => c.path), summary, warnings, needs, saved: false };
     }
-    if (body.action === "apply" || body.action === "commit") {
+    if (owner && setup) {
+      const keeping = Object.keys(secrets);
+      if (!changes.length && !keeping.length) throw new Error("No settings would change.");
+      if (body.apply !== true) return { saved: false, name: named, changes: changes.map(c => c.path), summary, warnings, notes, needs, secrets: keeping };
+      // The values first: if they can't be kept, nothing has changed yet.
+      if (keeping.length) does.setSettings(secrets);
+      if (changes.length) {
+        writeJson(backup, raw, 0o600);
+        save(draft, next, body.via === "cli" ? "the command line" : "the console");
+      }
+      proposal = null;
+      return { saved: true, name: named, version: sign(key, JSON.stringify(draft)), summary, warnings, notes, needs, secrets: keeping };
+    }
+    if (action === "apply" || action === "commit") {
       if (body.id && body.id !== proposal?.id) throw conflict("Proposal expired or replaced. Review the new proposal.");
       if (!changes.length || (owner && body.proof !== proof)) throw conflict("Preview the exact changes before saving.");
       writeJson(backup, raw, 0o600);
       save(draft, next, owner ? "console editor" : "MCP");
       proposal = null;
-      return { saved: true, version: sign(key, JSON.stringify(draft)) };
+      return { saved: true, version: sign(key, JSON.stringify(draft)), summary, needs };
     }
-    return { config: draft, changes, warnings, proof };
+    return { config: draft, changes, warnings, proof, summary, needs };
   }
 
-  return { authorize, request, pending, invalidate: () => { proposal = null; }, connection: (host, port) => ({ key, host, port, path: loaded.path }) };
+  /** Shows a caller that this is the router whose lock it read: the MAC of the number it picked, under the lock's key. */
+  const prove = (nonce) => (typeof nonce === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(nonce) ? sign(key, greeting(nonce)) : null);
+
+  return { authorize, redeem, prove, request, pending, invalidate: () => { proposal = null; }, connection: (host, port) => ({ key, host, port, path: loaded.path }) };
 }

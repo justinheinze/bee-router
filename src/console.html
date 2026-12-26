@@ -274,41 +274,129 @@
   .group > .hint + .hint { margin-top: 6px; }
   .group > .hint:empty { display: none; }
   .group > .hint:empty + .hint { margin-top: 12px; }
-  .dst { padding: 11px 16px 13px; border-top: 1px solid var(--line); }
+  .dst { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 11px 16px 13px; border-top: 1px solid var(--line); }
   .dst:first-child { border-top: 0; }
+  .dst > * { grid-column: 1; min-width: 0; }
   .dst-t { display: flex; align-items: baseline; gap: 2px 10px; flex-wrap: wrap; font-weight: 600; overflow-wrap: anywhere; }
   .dst-t span { color: var(--muted); font-size: 13px; font-weight: 400; }
   .dst-s { display: flex; align-items: baseline; font-size: 14px; margin-top: 4px; overflow-wrap: anywhere; }
   .dst-s .dot { transform: translateY(-1px); }
   .dst-u { margin-top: 6px; color: var(--muted); font-size: 13px; }
   .dst-u .chip, .dst-u .badge { margin-left: 4px; }
+  .dst-a { grid-area: 1 / 2 / span 3; display: flex; align-items: center; gap: 4px; align-self: start; }
+  .dst-r { margin-top: 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .dst-r.ok { color: var(--ok); }
+  .dst-r.err { color: var(--bad); }
+
+  /* ---- routes: the picture of what goes where */
+  .try textarea { min-height: 62px; height: 62px; margin-top: 5px; }
+  .try .actions { margin-top: 12px; }
+  .try-out { margin-top: 12px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--sunken); font-size: 14.5px; overflow-wrap: anywhere; }
+  .try-out .chip { margin-right: 6px; position: relative; top: -1px; }
+  .try-out small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+  details.more { margin-top: 14px; }
+  details.more > summary { width: fit-content; cursor: pointer; color: var(--muted); font-size: 13.5px; }
+  details.more > summary:hover { color: var(--text); }
+  details.more[open] > summary { margin-bottom: 12px; }
+  #routeCards { margin-top: 14px; }
+  .rt { padding: 10px 16px 16px; border-top: 1px solid var(--line); }
+  .rt:first-child { border-top: 0; }
+  .rt-h { display: flex; align-items: center; gap: 4px 10px; min-height: var(--tap); }
+  .rt-h .chip { flex: none; font-size: 13px; line-height: 1.7; padding: 0 10px; }
+  .rt-d { flex: 1; min-width: 0; color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+  .rt-b { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px 28px; margin-top: 4px; }
+  .rt-b h3, .skipcard h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  .rt-b ul, .skipcard ul { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+  .rt-b li, .skipcard li { position: relative; padding-left: 14px; margin-bottom: 4px; overflow-wrap: anywhere; }
+  .rt-b li::before, .skipcard li::before { content: ""; position: absolute; left: 2px; top: 0.62em; width: 4px; height: 4px; border-radius: 50%; background: var(--faint); }
+  .rt-b .rt-to li { display: flex; align-items: baseline; padding-left: 0; }
+  .rt-b .rt-to li::before { display: none; }
+  .rt-to .dot { transform: translateY(-1px); }
+  .rt-to li > span:last-child { min-width: 0; }
+  .rt-to b { font-weight: 600; margin-right: 6px; }
+  .rt-to small { color: var(--muted); font-size: 13px; margin-right: 6px; }
+  .rt-to a { font-size: 13px; white-space: nowrap; }
+  .rt-none { color: var(--muted); font-size: 14px; }
+  .skipcard { margin-top: 12px; }
+  .skipcard .fb { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
+  .skipcard .fb select { width: auto; max-width: 100%; }
+  .skipcard .order { margin-top: 12px; }
+
+  /* ---- forms for a route or a destination */
+  .form-h { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .form-h h2 { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+  .form-h > span { color: var(--muted); font-size: 13px; }
+  .form-h a { font-size: 13.5px; font-weight: 600; }
+  p.before { margin: -6px 0 14px; max-width: 70ch; }
+  .fields { display: grid; gap: 14px; }
+  .fields .field > textarea { min-height: 0; }
+  .mono { font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 2; }
+  @media (pointer: coarse) { textarea.mono { font-size: 16px; } }
+  .sub-h { font-size: 13px; font-weight: 550; margin-top: 16px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 0 20px; }
+  .checks .check { margin-top: 2px; }
+  .checks small { color: var(--muted); }
+  .secret { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 6px 14px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+  .secret:first-child { border-top: 0; }
+  .secrets { margin-top: 6px; }
+  .secret small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .confirm { margin-top: 16px; padding: 12px 14px; border-radius: var(--r-sm); font-size: 14px; border: 1px solid color-mix(in srgb, var(--bad) 26%, var(--line)); background: color-mix(in srgb, var(--bad) 6%, var(--panel)); }
+  .confirm ul { margin: 6px 0 0; padding-left: 18px; }
+  .confirm li { margin: 3px 0; overflow-wrap: anywhere; }
+  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 8px; }
+  button.preset { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; height: auto; padding: 11px 13px; text-align: left; white-space: normal; line-height: 1.35; }
+  .preset b { font-size: 14.5px; font-weight: 600; }
+  .preset span { color: var(--muted); font-size: 13px; font-weight: 400; }
+  #destPicker, #destForm, #routeForm { margin-top: 14px; scroll-margin-top: 82px; }
+  #destPicker .hint { margin-top: 12px; }
+
+  /* ---- who may change the setup */
+  .unlock { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; padding: 14px 16px; margin-bottom: 14px; }
+  .unlock > .ic { font-size: 20px; color: var(--muted); margin-top: 1px; }
+  .unlock b { font-weight: 650; }
+  .unlock p { color: var(--muted); font-size: 13.5px; margin-top: 2px; max-width: 68ch; }
+  .unlock form { display: flex; gap: 8px; margin-top: 10px; max-width: 440px; }
+  .unlock form input { flex: 1; min-width: 0; }
+  .unlock p.msg { margin-top: 8px; }
+  .unlock p.msg.err { color: var(--bad); }
+  .owner-line { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+  .owner-line .ic { font-size: 15px; }
+  .owner-line button { min-height: 0; padding: 3px 6px; font-size: 13px; }
+  .delbox .unlock { margin: 0; }
+
+  /* ---- settings: the other ways in */
+  .how h2 { font-size: 15px; font-weight: 650; }
+  .how > p { color: var(--muted); font-size: 14px; margin-top: 3px; max-width: 70ch; }
+  .how > p.hint { font-size: 13px; margin-top: 10px; }
+  .how pre { margin: 10px 0 0; padding: 10px 12px; border-radius: var(--r-sm); background: var(--sunken); color: var(--text); font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .how .actions { margin-top: 10px; }
   pre.log { margin: 0; padding: 14px 16px; max-height: 70vh; overflow: auto; font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); scrollbar-width: thin; }
   pre.log time { color: color-mix(in srgb, var(--muted) 78%, var(--panel)); }
   pre.log span { color: var(--text); }
   pre.log .e { color: var(--bad); }
   pre.log .d { color: var(--ok); }
 
-  #configPanel h2, #configPanel summary { font-size: 15px; font-weight: 650; }
-  #configPanel summary { cursor: pointer; }
-  .editor-head, #routeMap > div { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
-  #routeMap { margin: 10px 0 16px; }
-  #routeMap > div { padding: 8px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
-  #routeMap small { margin-left: 8px; color: var(--muted); }
-  #routeMap > div > span { overflow-wrap: anywhere; min-width: 0; }
-  #routeMap > div:last-child { border-bottom: none; }
-  #editorKey { flex: 1 1 148px; min-width: 0; }
+  #configPanel h2 { font-size: 15px; font-weight: 650; }
+  .editor-head { display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  #configPanel .editor-head + .hint { margin: 2px 0 12px; max-width: 70ch; }
   #configJSON { display: block; height: clamp(260px, 43vh, 560px); padding: 12px; font: 14px/1.55 ui-monospace, Menlo, monospace; tab-size: 2; }
-  #editorMsg:not(:empty), #agentSetup { margin: 12px 0; }
-  #agentSetup { background: var(--sunken); border-radius: var(--r-sm); color: var(--text); }
+  #editorMsg:not(:empty) { margin: 12px 0; }
   #draftDiff { margin-top: 16px; scroll-margin-top: 82px; }
+  #diffSays { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+  #diffSays li { margin: 3px 0; overflow-wrap: anywhere; }
+  #diffSays:empty, #diffNeeds:empty { display: none; }
+  #diffNeeds { color: var(--warn); }
   #diffList { font: 13px/1.5 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
   #diffList strong { display: block; margin: 12px 0 4px; }
   #diffList pre { white-space: pre-wrap; padding: 6px 9px; margin: 2px 0; font: inherit; }
   #diffList .before { background: color-mix(in srgb, var(--bad) 9%, transparent); }
   #diffList .after { background: color-mix(in srgb, var(--ok) 10%, transparent); }
   #diffWarnings { white-space: pre-line; color: var(--warn); }
-  @media (max-width: 379px) {
-    #view-settings .seg a { font-size: 13px; padding: 0 4px; }
+  @media (max-width: 419px) {
+    #view-settings .seg a, #view-routes .seg a { font-size: 13px; padding: 0 4px; }
+  }
+  @media (max-width: 349px) {
+    .tabs a { font-size: 9.5px; letter-spacing: -0.02em; }
   }
   @media (pointer: coarse) { #configJSON { font-size: 16px; } }
 
@@ -317,9 +405,11 @@
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
   /* ---- phone: tabs move to the bottom, rows stack */
-  @media (min-width: 720px) and (max-width: 839px) {
-    .top { gap: 10px; }
-    .tabs a { padding-inline: 8px; }
+  @media (min-width: 720px) and (max-width: 919px) {
+    .top { gap: 8px; }
+    .tabs a { padding-inline: 7px; }
+    .health-s { display: none; }
+    #checkNow { padding: 0 10px; }
   }
   @media (max-width: 719px) {
     :root { --pad: 14px; }
@@ -330,11 +420,11 @@
     #checkNow { width: var(--tap); padding: 0; border-color: transparent; background: none; color: var(--muted); }
     #checkNow span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     #checkNow .ic { font-size: 20px; }
-    .tabs { position: fixed; inset: auto 0 0 0; z-index: 20; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; padding: 5px max(6px, env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); background: var(--panel); border-top: 1px solid var(--line); }
+    .tabs { position: fixed; inset: auto 0 0 0; z-index: 20; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 5px max(6px, env(safe-area-inset-right)) calc(3px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); background: var(--panel); border-top: 1px solid var(--line); }
     @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
       .tabs { background: color-mix(in srgb, var(--panel) 86%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(16px); backdrop-filter: saturate(1.6) blur(16px); }
     }
-    .tabs a { flex-direction: column; gap: 3px; min-height: 48px; padding: 0; font-size: 11px; border-radius: 10px; }
+    .tabs a { flex-direction: column; gap: 3px; min-height: 48px; padding: 0; font-size: 10.5px; letter-spacing: -0.01em; border-radius: 10px; }
     .tabs a[aria-current] { background: none; }
     .tabs .ic { display: block; font-size: 23px; }
     .tabs a[aria-current] .ic { stroke-width: 2.1; }
@@ -370,7 +460,14 @@
     .actions button.primary { flex: 1; }
     .actions.start button { flex: 1 1 auto; }
     .actions.start .msg { margin: 0; }
-    .dst { padding-inline: 14px; }
+    .dst { grid-template-columns: minmax(0, 1fr); padding-inline: 14px; }
+    .dst-a { grid-area: auto; margin-top: 10px; }
+    .dst-a button:not(.link) { flex: 1; }
+    .rt { padding-inline: 14px; }
+    .rt-b { grid-template-columns: minmax(0, 1fr); }
+    .secret { grid-template-columns: minmax(0, 1fr); }
+    .unlock form { max-width: none; }
+    .presets { grid-template-columns: minmax(0, 1fr); }
     .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
   }
   @media (max-width: 349px) {
@@ -386,7 +483,10 @@
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-activity" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
   <symbol id="i-digest" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
-  <symbol id="i-rules" viewBox="0 0 24 24"><path d="M12 21v-5c0-5-6-4.5-6-10M12 16c0-5 6-4.5 6-10M3.5 8 6 5.5 8.5 8M15.5 8 18 5.5 20.5 8"/></symbol>
+  <symbol id="i-routes" viewBox="0 0 24 24"><path d="M12 21v-5c0-5-6-4.5-6-10M12 16c0-5 6-4.5 6-10M3.5 8 6 5.5 8.5 8M15.5 8 18 5.5 20.5 8"/></symbol>
+  <symbol id="i-dest" viewBox="0 0 24 24"><path d="M3.5 13.5 6.2 5.5h11.6l2.7 8v4a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-4ZM3.5 13.5h5l1.2 2.5h4.6l1.2-2.5h5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
+  <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 6.6-1.6"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-3.5M4 13a8 8 0 0 0 14.6 3.5M5 3.5v4h4M19 20.5v-4h-4"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -402,7 +502,8 @@
     <nav class="tabs" id="tabs" aria-label="Sections">
       <a href="#activity"><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg>Activity</a>
       <a href="#digest"><svg class="ic" aria-hidden="true"><use href="#i-digest"/></svg>Digest</a>
-      <a href="#rules"><svg class="ic" aria-hidden="true"><use href="#i-rules"/></svg>Rules</a>
+      <a href="#routes"><svg class="ic" aria-hidden="true"><use href="#i-routes"/></svg>Routes</a>
+      <a href="#destinations"><svg class="ic" aria-hidden="true"><use href="#i-dest"/></svg>Destinations</a>
       <a href="#settings"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
     </nav>
     <div class="health" id="health" role="status"></div>
@@ -427,14 +528,36 @@
       <div id="digestDays"></div>
     </section>
 
-    <section id="view-rules" hidden>
-      <nav class="seg" aria-label="Rules">
-        <a href="#rules/tags">Tags</a><a href="#rules/schedules">Schedules</a><a href="#rules/places">Places</a>
+    <section id="view-routes" hidden>
+      <nav class="seg" aria-label="Routes">
+        <a href="#routes/overview">Overview</a><a href="#routes/tags">Tags</a><a href="#routes/schedules">Schedules</a><a href="#routes/places">Places</a>
       </nav>
       <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
       <div data-file-note></div>
 
-      <div data-sub="tags">
+      <div data-sub="overview">
+        <p class="intro">Every conversation your Bee finishes goes to one <b>route</b>, or is skipped. A route is a name, like Work, and the <a href="#destinations">destinations</a> that get what goes to it.</p>
+        <form class="card pad try" id="tryForm">
+          <label class="field" for="tryText">Try it: where would a conversation go that says this?</label>
+          <textarea id="tryText" name="text" maxlength="20000" placeholder="bee work, let’s go over the Northwind pilot before Friday" autocapitalize="off"></textarea>
+          <details class="more">
+            <summary>At a certain time or place</summary>
+            <div class="grid">
+              <label class="field">Recorded at<input name="at" type="datetime-local"><div class="hint">Left empty, it is now. Schedules go by this.</div></label>
+              <label class="field">Recorded in<select name="place"><option value="">Anywhere</option></select><div class="hint">Your saved places, and the venues of your schedules.</div></label>
+            </div>
+          </details>
+          <div class="actions start"><button class="primary">See where it goes</button><span class="msg" id="tryMsg" role="status"></span></div>
+          <div id="tryResult" aria-live="polite"></div>
+        </form>
+        <div id="routeCards"></div>
+        <div id="skipCard"></div>
+        <div class="actions start"><button type="button" class="primary" id="addRoute">Add a route</button><span class="msg" id="routeMsg" role="status"></span></div>
+        <form class="card pad" id="routeForm" hidden></form>
+        <div data-owner-bar data-what="add or change routes" style="margin-top: 16px"></div>
+      </div>
+
+      <div data-sub="tags" hidden>
         <p class="intro" id="tagsIntro"></p>
         <div class="card pad">
           <div id="tagList"></div>
@@ -501,9 +624,22 @@
       <p class="order" id="order"></p>
     </section>
 
+    <section id="view-destinations" hidden>
+      <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
+      <div id="destBody" hidden>
+        <p class="intro">Where your <a href="#routes">routes</a> deliver: a folder of notes, a Google Doc, a web address, a program, an agent. One route can deliver to several, and one destination can serve several routes.</p>
+        <div data-file-note></div>
+        <div data-owner-bar data-what="add, change or test destinations"></div>
+        <div class="card list" id="destList"></div>
+        <div class="actions start"><button type="button" class="primary" id="addDest">Add a destination</button><button type="button" id="checkDest" title="Asks each one whether it answers. It sends no conversation.">Check now</button><button type="button" id="alertTest" hidden>Send a test alert</button><span class="msg" id="destMsg" role="status"></span></div>
+        <div class="card pad" id="destPicker" hidden></div>
+        <form class="card pad" id="destForm" hidden></form>
+      </div>
+    </section>
+
     <section id="view-settings" hidden>
       <nav class="seg" aria-label="Settings">
-        <a href="#settings/general">General</a><a href="#settings/destinations">Destinations</a><a href="#settings/config">Config</a><a href="#settings/log">Log</a>
+        <a href="#settings/general">General</a><a href="#settings/connect">Connect</a><a href="#settings/advanced">Advanced</a><a href="#settings/log">Log</a>
       </nav>
       <p class="intro" data-wait hidden>Nothing to show until the router answers. <a href="#activity">See what’s wrong</a></p>
       <div data-file-note></div>
@@ -512,7 +648,6 @@
         <form class="card pad" id="settingsForm">
           <label class="field">About you<textarea name="about"></textarea><div class="hint" id="aboutHint"></div></label>
           <div class="grid" style="margin-top: 16px; align-items: end">
-            <label class="field" id="fallbackField"><span id="fallbackLabel"></span><select name="fallback"></select></label>
             <label class="field">Skip conversations shorter than (words)<input name="minWords" type="number" min="0" required inputmode="numeric"></label>
             <label class="field">Listen for tags in the first and last (words)<input name="tagWindowWords" type="number" min="5" required inputmode="numeric"></label>
             <label class="field">Wait for Bee’s final transcript (seconds)<input name="finalizeGraceSeconds" type="number" min="0" max="600" required inputmode="numeric"></label>
@@ -534,68 +669,73 @@
         <p class="order" id="about"></p>
       </div>
 
-      <div data-sub="destinations" hidden>
-        <p class="intro">Where your routes deliver. Edit destinations in <a href="#settings/config">Config</a>. Keep credentials in <code>.env</code>. Checking asks each one whether it answers. It sends no conversation.</p>
-        <div class="card list" id="destList"></div>
-        <div class="actions start"><button type="button" id="checkDest">Check now</button><button type="button" id="alertTest" hidden>Send a test alert</button><span class="msg" id="destMsg" role="status"></span></div>
+      <div data-sub="connect" class="stack" hidden>
+        <p class="intro">Everything in this console can also be done by an AI agent of yours, from the command line, or over HTTP. They all change the same setup, so use whichever suits you, and mix them.</p>
+        <section class="card pad how">
+          <h2>With an AI agent</h2>
+          <p>Add Worker Bee to Claude Code, Cursor, Codex or any other agent that takes MCP servers, on the computer Worker Bee runs on. The agent can read your setup, try a sentence against your rules and propose changes. Nothing it proposes is used until you approve it under <a href="#settings/advanced">Advanced</a>.</p>
+          <pre id="agentSetup"></pre>
+          <div class="actions start"><button type="button" data-act="copy" data-from="agentSetup">Copy</button><span class="msg" id="agentPath"></span></div>
+          <p class="hint">Add <code>"--allow-write"</code> to the arguments only for an agent you trust to save changes without asking you. Tokens and other private values never go through an agent: you set them under <a href="#destinations">Destinations</a>.</p>
+          <p class="hint" data-doc-line hidden><a data-doc="agents.html" target="_blank" rel="noopener noreferrer">What its tools do</a>, and what to ask it for. Handing an agent the whole job on a new machine? Point it at <a data-doc="llms.txt" target="_blank" rel="noopener noreferrer">the guide written for agents</a>.</p>
+        </section>
+        <section class="card pad how">
+          <h2>From the command line</h2>
+          <p>The same changes as the forms here, as commands. Run them in the folder your config is in, or add <code>--config</code>. A change is in use at once when Worker Bee is running.</p>
+          <pre id="cliSetup">bee-router routes                  what goes where, and why
+bee-router route test "bee work, the Northwind pilot"
+bee-router destinations            each one, and whether it is set up
+bee-router destination presets     what a new one can start from
+bee-router destination add drive --preset google-docs --route Work
+bee-router secret set DRIVE_TOKEN  asks for the value without showing it
+bee-router open                    this console, unlocked</pre>
+          <p class="hint" data-doc-line hidden><a data-doc="commands.html" target="_blank" rel="noopener noreferrer">Every command</a>, with its options.</p>
+        </section>
+        <section class="card pad how">
+          <h2>Over HTTP</h2>
+          <p>This page is drawn from a small HTTP interface, and you can call it yourself. Reading needs nothing. A change needs the <code>X-Bee-Console</code> header, and changing destinations, routes or private values needs an owner’s key from <code>bee-router config-key</code>.</p>
+          <pre id="httpSetup"></pre>
+          <p class="hint" data-doc-line hidden><a data-doc="http-api.html" target="_blank" rel="noopener noreferrer">The HTTP reference</a> lists every call.</p>
+        </section>
+        <div data-owner-bar data-what="fill in your config file’s path above"></div>
       </div>
 
-      <div data-sub="config" id="configPanel" class="stack" hidden>
+      <div data-sub="advanced" id="configPanel" class="stack" hidden>
+        <div data-owner-bar data-what="edit the whole configuration, or review what an agent proposed"></div>
         <section class="card pad">
           <div class="editor-head">
-            <h2>Router configuration</h2>
+            <h2>The whole configuration, as JSON</h2>
             <button type="button" id="openEditor" class="link" hidden>Open editor</button>
-            <button type="button" id="lockEditor" class="link" hidden>Lock editor</button>
+            <button type="button" id="closeEditor" class="link" hidden>Close editor</button>
           </div>
-          <div id="routeMap"></div>
-          <form id="unlockEditor" class="group">
-            <h2>Unlock the JSON editor</h2>
-            <p class="hint">Run <code>bee-router config-key</code> on the router machine, using the same config. The key lasts 30 minutes. Keep it private. It allows changes to destinations and programs.</p>
-            <div class="actions">
-              <input type="password" aria-label="Editor key" id="editorKey" placeholder="Paste editor key" autocomplete="off" required>
-              <button class="primary">Unlock</button>
-            </div>
-          </form>
+          <p class="hint">Everything Worker Bee does comes from this one file. <a href="#routes">Routes</a> and <a href="#destinations">Destinations</a> change it for you; here you can change anything in it by hand. Each save keeps the version before it.</p>
           <div id="editorBody" hidden>
             <div class="notice" id="agentDraft" hidden>
-              <div><b>Agent proposal ready</b><p>Review changes before they take effect.</p></div>
-              <div class="row"><button id="dismissDraft">Dismiss</button><button id="reviewDraft">Review proposal</button></div>
+              <div><b>An agent proposed a change</b><p>Nothing is used until you review and apply it.</p></div>
+              <div class="row"><button type="button" id="dismissDraft">Dismiss</button><button type="button" id="reviewDraft">Review it</button></div>
             </div>
             <div class="editor-head">
               <label class="field" for="configJSON">Configuration JSON</label>
-              <div class="row"><button id="reloadEditor" class="link">Reload</button><button id="formatEditor" class="link">Format</button></div>
+              <div class="row"><button type="button" id="reloadEditor" class="link">Reload</button><button type="button" id="formatEditor" class="link">Format</button></div>
             </div>
             <textarea id="configJSON" aria-describedby="jsonHint" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
-            <p class="hint" id="jsonHint">Keep credentials in <code>.env</code> and refer to them as <code>${NAME}</code>. Edit network bindings, the Bee command and the data folder on disk.</p>
+            <p class="hint" id="jsonHint">Keep tokens and private addresses out of it: write <code>${NAME}</code> and give the value under Destinations. The network settings, the Bee command and the data folder are changed in the file itself.</p>
             <div id="draftDiff" hidden tabindex="-1">
               <h2 id="diffHeading"></h2>
+              <ul id="diffSays"></ul>
+              <p class="hint" id="diffNeeds"></p>
               <div id="diffList"></div>
               <p class="hint" id="diffWarnings"></p>
             </div>
             <div class="actions">
-              <button id="restoreEditor" class="link" hidden>Preview previous version</button>
-              <button class="primary" id="previewEditor">Review changes</button>
-              <button class="primary" id="applyEditor" hidden>Apply changes</button>
+              <button type="button" id="restoreEditor" class="link" hidden>Preview previous version</button>
+              <button type="button" class="primary" id="previewEditor">Review changes</button>
+              <button type="button" class="primary" id="applyEditor" hidden>Apply changes</button>
             </div>
           </div>
           <p class="msg" role="status" id="editorMsg"></p>
         </section>
-        <details class="card pad">
-          <summary>Connect an agent with MCP</summary>
-          <p class="hint">Use this entry in an MCP client on the router machine. Replace the path with your config file. An agent can read routing settings and send a proposal here for review.</p>
-          <pre class="log" id="agentSetup">{
-  "mcpServers": {
-    "worker-bee": {
-      "command": "bee-router",
-      "args": ["mcp", "--config", "/path/to/bee-router.json"]
-    }
-  }
-}</pre>
-          <button id="copySetup">Copy setup</button>
-          <p class="hint">Only grant <code>--allow-write</code> to a trusted agent. It can change where recordings go and which programs run.</p>
-        </details>
       </div>
-
 
       <div data-sub="log" hidden>
         <div class="card list"><pre class="log" id="logView" tabindex="0" aria-label="Router log"></pre></div>
@@ -620,7 +760,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const without = (o, keys) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => !keys.includes(k)));
 const stored = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 
-const VIEWS = { activity: null, digest: null, rules: ["tags", "schedules", "places"], settings: ["general", "destinations", "config", "log"] };
+const VIEWS = { activity: null, digest: null, routes: ["overview", "tags", "schedules", "places"], destinations: null, settings: ["general", "connect", "advanced", "log"] };
+// Where a part of the page went, so that an old link to it still lands there.
+const MOVED = { rules: "routes/tags", "rules/tags": "routes/tags", "rules/schedules": "routes/schedules", "rules/shows": "routes/schedules", "rules/places": "routes/places",
+  "settings/destinations": "destinations", "settings/config": "settings/advanced" };
 const TYPES = { conversation: ["Conversation", "conversations"], todo: ["Todo", "todos"], journal: ["Voice note", "voice notes"], daily: ["Daily summary", "daily summaries"], fact: ["Fact", "facts"] };
 // What a destination said its agent did with a delivery afterwards, when that went wrong.
 const RUN_BAD = { failed: "Agent failed", stalled: "Agent stalled", missing: "Agent never started" };
@@ -630,7 +773,7 @@ const MODELS = [["sonnet", "Sonnet"], ["haiku", "Haiku (faster)"], ["opus", "Opu
 
 let config = null, last = null, offline = false, refusal = "", lastOkAt = null, skew = 0;
 let view = "activity", editingSchedule = null, editingPlace = null, clusters = null, destCheck = null;
-const sub = { rules: "tags", settings: "general" };
+const sub = { routes: "overview", settings: "general" };
 let filter = "all", query = "", ovFor = stored("bee.ovFor", "60");
 const expanded = new Set(), previews = new Map(), transcriptOpen = new Set(), busy = new Set(), sendKind = new Map();
 let armed = null, armTimer = null, tagsDirty = false, settingsDirty = false, saving = false;
@@ -671,12 +814,17 @@ const refusalOf = (err) => (!err.status ? "" : err.status === 403 ? err.message
 const painted = new WeakMap();
 function paint(el, html) {
   if (painted.get(el) === html) return;
-  const fk = el.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
+  const active = el.contains(document.activeElement) ? document.activeElement : null, fk = active?.dataset.fk ?? null;
+  // What is being typed into a box is kept too: a key pasted in must not vanish with the next repaint.
+  const typed = fk && active.matches("input:not([type=checkbox], [type=radio]), textarea") ? active.value : null;
   const scrolls = $$("[data-scroll]", el).map((n) => [n.dataset.scroll, n.scrollTop]);
   el.innerHTML = html;
   painted.set(el, html);
   for (const [k, top] of scrolls) { const n = $(`[data-scroll="${CSS.escape(k)}"]`, el); if (n) n.scrollTop = top; }
-  if (fk) $(`[data-fk="${CSS.escape(fk)}"]`, el)?.focus({ preventScroll: true });
+  if (!fk) return;
+  const again = $(`[data-fk="${CSS.escape(fk)}"]`, el);
+  if (again && typed != null) again.value = typed;
+  again?.focus({ preventScroll: true });
 }
 
 let toastTimer = null;
@@ -807,31 +955,180 @@ function summaryHtml(md) {
   return html;
 }
 
-// ---- getting around: #activity, #digest, #rules/schedules, #settings/log
+// ---- the owner: whoever may change routes, destinations and private values, and delete what was routed.
+// The Tailscale login the router was told to trust is the owner without a key. Anyone else holds a
+// key, kept in this tab's memory only: from `bee-router open`, or pasted from `bee-router config-key`.
+let tailscaleOwner = window.isSecureContext && document.body.dataset.tailscaleOwner === "true";
+let ownerKey = "", ownerUntil = 0, ownerTimer = null, ownerSeq = 0;
+let ownerData = null, ownerAt = 0, ownerLoad = null, ownerError = "";
+let catalogData = null;   // what a destination can be, and the presets to start one from
+const isOwner = () => tailscaleOwner || Boolean(ownerKey);
+const ownerRequest = (action, body = {}) => api("POST", "/api/editor", { action, ...body }, ownerKey || null);
+/** A page of the documentation, once the router has said where that is. */
+const doc = (page) => (catalogData && /^https?:\/\//.test(catalogData.docs ?? "") ? catalogData.docs + page : "");
+
+function setOwnerKey(key, until) {
+  clearTimeout(ownerTimer);
+  ownerKey = key; ownerUntil = until; ownerSeq += 1; openOnVisit = true; delUnlock = null;
+  ownerTimer = setTimeout(() => { lockOwner(); toast("The console locked itself again. Unlock it to go on changing the setup."); },
+    Math.min(2 ** 31 - 1, Math.max(0, until - clock())));
+}
+
+/** Gives up the owner's key and everything read with it. denied: the router no longer takes this page for the owner's. */
+function lockOwner(denied = false) {
+  if (denied) tailscaleOwner = false;
+  clearTimeout(ownerTimer);
+  ownerKey = ""; ownerUntil = 0; ownerData = null; ownerAt = 0; ownerSeq += 1;
+  deletePlans.clear();
+  // What was read as the owner goes with the key: the forms that show it, and the editor.
+  closeDestForm();
+  closeRouteForm();
+  closeEditor();
+  renderOwner();
+}
+
+/** Reads the setup as its owner: the config as it is written, where it is kept, and which private values are set. */
+function loadOwner(force = false) {
+  if (!isOwner()) return Promise.resolve(null);
+  if (ownerLoad) return ownerLoad;
+  if (!force && ownerData && Date.now() - ownerAt < 4000) return Promise.resolve(ownerData);
+  const seq = ownerSeq;
+  ownerLoad = (async () => {
+    try {
+      const data = await ownerRequest("read");
+      if (seq !== ownerSeq) return null;
+      ownerData = data; ownerAt = Date.now(); ownerError = "";
+      renderOwner();
+      return data;
+    } catch (err) {
+      if (seq !== ownerSeq) return null;
+      ownerError = err.message;
+      if (err.status === 401) lockOwner(true);
+      return null;
+    } finally { ownerLoad = null; }
+  })();
+  return ownerLoad;
+}
+
+/** The line above what only the owner can change: how to unlock it, or that it is unlocked. HTML. */
+function ownerBar(what) {
+  if (tailscaleOwner) return "";
+  if (ownerKey) {
+    return `<p class="owner-line">${ic("unlock")}<span>Unlocked here until ${esc(timeOf(ownerUntil - skew))}.</span><button type="button" class="link" data-act="lock" data-fk="lock:${esc(what)}">Lock now</button></p>`;
+  }
+  return `<div class="card unlock">${ic("lock")}<div>
+    <b>Unlock to ${esc(what)}</b>
+    <p>On the computer Worker Bee runs on, run <code>bee-router open</code>. It opens this page unlocked for 30 minutes. On another device, run <code>bee-router config-key</code> there and paste the key it prints.</p>
+    <form data-unlock><input name="key" type="password" aria-label="Key" placeholder="Paste a key" autocomplete="off" autocapitalize="off" spellcheck="false" required data-fk="key:${esc(what)}"><button class="primary">Unlock</button></form>
+    <p class="msg" role="status"></p>
+  </div></div>`;
+}
+
+/** Everything on the page that depends on who is looking. */
+function renderOwner() {
+  for (const el of $$("[data-owner-bar]")) paint(el, ownerBar(el.dataset.what));
+  renderAdvanced();
+  renderConnect();
+  if (last) { renderFeed(); renderRoutes(); renderDestinations(); }
+}
+
+/** True for the owner. Anyone else is shown where to unlock. */
+function ownerGate(section, msgEl, text) {
+  if (isOwner()) return true;
+  const input = $("[data-owner-bar] input", section);
+  input?.scrollIntoView({ block: "center", behavior: "smooth" });
+  input?.focus({ preventScroll: true });
+  if (msgEl) say(msgEl, text, "err");
+  return false;
+}
+
+/** On a page that shows what only the owner sees, it is read again: it may have been changed from somewhere else. */
+function ownerVisit() {
+  if (!config || !isOwner()) return;
+  const advanced = view === "settings" && sub.settings === "advanced";
+  if (view === "destinations" || view === "routes" || advanced || (view === "settings" && sub.settings === "connect")) loadOwner();
+  if (advanced && openOnVisit && !editorState) { openOnVisit = false; editorAction("unlock"); }
+}
+
+// A key pasted into any of the "Unlock to…" boxes.
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest?.("form[data-unlock]");
+  if (!form) return;
+  e.preventDefault();
+  const msg = $(".msg", form.parentElement), key = form.elements.key.value.trim();
+  form.elements.key.value = "";
+  if (!window.isSecureContext) return say(msg, "Open the console over HTTPS or on localhost before pasting a key. Here it would travel unprotected.", "err");
+  if (!/^owner\.\d+\.[\w-]+$/.test(key)) return say(msg, "That isn’t an owner’s key. Run bee-router config-key on the computer Worker Bee runs on, and paste all of what it prints.", "err");
+  say(msg, "Checking…");
+  try {
+    const data = await api("POST", "/api/editor", { action: "read" }, key);
+    setOwnerKey(key, Number(key.split(".")[1]));
+    ownerData = data; ownerAt = Date.now(); ownerError = "";
+    toast("Unlocked.");
+    renderOwner();
+    ownerVisit();
+  } catch (err) { say(msg, err.message, "err"); }
+});
+
+/** Trades the one-time pass from `bee-router open` for a key. */
+async function redeemPass(ticket) {
+  try {
+    const got = await api("POST", "/api/unlock", { ticket });
+    setOwnerKey(got.key, got.until);
+    toast("Unlocked for 30 minutes: you can change routes, destinations and private values.");
+    renderOwner();
+    await loadOwner(true);
+    ownerVisit();
+  } catch (err) { toast(err.message); }
+}
+
+/** After the setup was changed as its owner, everything the page shows is read again. */
+async function afterSetupChange() {
+  destCheck = null;
+  await refresh();
+  await Promise.all([rereadConfig(), loadOwner(true)]);
+}
+/** A note the router's check makes on a change. It names things the way the config file does, and here they go by their names. */
+function noteOf(note) {
+  const idle = note.match(/^destinations\.(.+): no route sends to it$/);
+  if (idle) return `Nothing sends to ${idle[1]} yet: edit it to choose what does.`;
+  return `Note: ${sentence(note.replace(/^(?:destinations|routes)\.([^:]+?)(?:\.to)?: /, "$1: "))}`;
+}
+/** What a saved change came to, in the router's own sentences. */
+const saidOf = (res) => [
+  ...(res.summary ?? []),
+  ...(res.secrets?.length ? [`${andList(res.secrets)} ${res.secrets.length > 1 ? "are" : "is"} set, and in use.`] : []),
+  ...(res.needs?.length ? [`Still to set: ${andList(res.needs)}.`] : []),
+  ...(res.notes ?? []).map(noteOf),
+].join(" ") || "Saved.";
+
+// ---- getting around: #activity, #digest, #routes/tags, #destinations, #settings/log
 function navigate() {
   let [v, s] = location.hash.replace(/^#\/?/, "").split("/");
-  if (v === "rules" && s === "shows") s = "schedules";   // what this part was called before
-  const next = v in VIEWS ? v : "activity", moved = next !== view;
+  const now = own(MOVED, s ? `${v}/${s}` : v) ?? (v === "rules" ? "routes/tags" : null);
+  if (now) { [v, s] = now.split("/"); history.replaceState(null, "", `#${now}`); }
+  const next = Object.hasOwn(VIEWS, v) ? v : "activity", moved = next !== view;
   view = next;
   if (VIEWS[view]?.includes(s)) sub[view] = s;
   $$("main > section").forEach((sec) => { sec.hidden = sec.id !== `view-${view}`; });
   const current = (a, on) => { if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); };
   $$("#tabs a").forEach((a) => current(a, a.getAttribute("href") === `#${view}`));
-  // Until the router has answered once there are no rules or settings to show, and nothing to save them against.
+  // Until the router has answered once there is nothing to show, and nothing to save a change against.
   for (const n of $$("[data-wait]")) n.hidden = Boolean(config);
-  for (const v of ["rules", "settings"]) {
+  $("#destBody").hidden = !config;
+  for (const v of ["routes", "settings"]) {
     $$(`#view-${v} [data-sub]`).forEach((n) => { n.hidden = !config || n.dataset.sub !== sub[v]; });
     $$(`#view-${v} .seg a`).forEach((a) => current(a, a.getAttribute("href") === `#${v}/${sub[v]}`));
   }
+  $("#order").hidden = !config || sub.routes === "overview";   // the overview says it itself, beside what is skipped
   if (moved) scrollTo(0, 0);
-  if (moved && (view === "rules" || view === "settings")) rereadConfig();
-  if (config && view === "settings" && sub.settings === "config" && openOnVisit) {
-    openOnVisit = false;
-    openWithTailscale();
-  }
+  if (moved && ["routes", "destinations", "settings"].includes(view)) rereadConfig();
+  ownerVisit();
   if (!last) return;
   if (view === "digest") renderDigest();
-  if (view === "settings") { renderDestinations(); if (sub.settings === "log") renderLog(true); }
+  if (view === "routes") renderRoutes();
+  if (view === "destinations") renderDestinations();
+  if (view === "settings" && sub.settings === "log") renderLog(true);
 }
 addEventListener("hashchange", navigate);
 addEventListener("scroll", () => $("#top").classList.toggle("scrolled", scrollY > 4), { passive: true });
@@ -853,7 +1150,6 @@ async function refresh() {
 
 function renderLive() {
   renderHealth();
-  if (last) renderMap();
   renderNotices();
   if (!last) { if (offline) paint($("#feed"), ""); return; }
   renderRouting();
@@ -861,7 +1157,9 @@ function renderLive() {
   renderFeed();
   if (config) renderWords();
   if (view === "digest") renderDigest();
-  if (view === "settings") { renderDestinations(); if (sub.settings === "log") renderLog(false); }
+  if (view === "routes") renderRoutes();
+  if (view === "destinations") renderDestinations();
+  if (view === "settings" && sub.settings === "log") renderLog(false);
 }
 
 function renderHealth() {
@@ -887,7 +1185,7 @@ function fixFor(p) {
   }
   if (p.key === "stream") return `The router still checks Bee every ${esc(every(config?.bee?.pollSeconds ?? 120))}.`;
   if (what === "dest") return "What goes to it waits, and goes out when it answers again.";
-  if (what === "gone") return "Put it back in the config file, or delete its folder in the queue if they shouldn’t be sent.";
+  if (what === "gone") return "Add it again under <a href=\"#destinations\">Destinations</a> with the same name, or delete its folder in the queue if they shouldn’t be sent.";
   if (what === "run") return "Open it in the list to read it, send it again or dismiss it.";
   return "";
 }
@@ -900,7 +1198,7 @@ function renderNotices() {
       : notice("bad", "Can’t reach the router", [was, "Check that the router is running and that this device is on its network."].filter(Boolean).join(" ")));
   }
   if (last?.pendingConfig && !offline) out.push(notice("", "An agent proposed a configuration change",
-    "Nothing has been saved.", '<a href="#settings/config">Review in Config</a>'));
+    "Nothing is used until you review and apply it.", '<a href="#settings/advanced">Review it</a>'));
   const problems = last?.status?.problems ?? [];
   // What an agent didn't finish: one notice for each destination, however many items it is about.
   const agentOf = (p) => p.key.match(/^run:[a-z]+-[A-Za-z0-9_-]+:(.+)$/s)?.[1];
@@ -924,7 +1222,7 @@ function renderNotices() {
   if (last && !offline) {
     for (const d of dests().filter((d) => !d.ready)) {
       const uses = [d.routes?.length ? `What ${esc(andList(d.routes))} ${d.routes.length > 1 ? "send" : "sends"} there waits until it is.` : "", d.alerts ? "Alerts can’t go out until it is." : ""].filter(Boolean).join(" ");
-      out.push(notice("", `${esc(d.name)} isn’t set up yet`, uses || "Nothing uses it yet.", `<a href="#settings/destinations">See what’s missing</a>`));
+      out.push(notice("", `${esc(d.name)} isn’t set up yet`, uses || "Nothing uses it yet.", `<a href="#destinations">Finish setup</a>`));
     }
   }
   paint($("#notices"), out.join(""));
@@ -1005,6 +1303,7 @@ document.addEventListener("change", (e) => {
     ovFor = e.target.value;
     try { localStorage.setItem("bee.ovFor", ovFor); } catch {}
   }
+  if (e.target.id === "fallbackPick") saveFallback(e.target.value || null);
   if (e.target.dataset.kindFor) sendKind.set(e.target.dataset.kindFor, e.target.value);
   if (e.target.dataset.delBee) {
     const st = deletePlans.get(e.target.dataset.delBee);
@@ -1205,11 +1504,15 @@ function factsOf(x, p) {
 }
 
 const deletePlans = new Map();
+let delUnlock = null;   // the row whose delete box is showing how to unlock
 
 function deleteHtml(x) {
   const key = esc(x.key), isDeleted = x.status === "deleted";
-  if (!tailscaleOwner && !editorToken) {
-    return `<div class="delbox"><a class="link" href="#settings/config">Unlock in Settings → Config to delete routed notes</a></div>`;
+  if (!isOwner()) {
+    // Deleting is the owner's to do. How to unlock is shown in the row it was asked for in.
+    return delUnlock === x.key
+      ? `<div class="delbox">${ownerBar("delete what was routed")}<button type="button" class="link" data-act="del-unlock" data-key="${key}" data-fk="delu:${key}">Close</button></div>`
+      : `<div class="delbox"><button type="button" class="link danger" data-act="del-unlock" data-key="${key}" data-fk="delu:${key}">${isDeleted ? "Delete permanently…" : "Delete routed notes…"}</button></div>`;
   }
   const st = deletePlans.get(x.key);
   if (!st) {
@@ -1291,7 +1594,7 @@ function renderFeed() {
   if (!rows.length) {
     paint($("#feed"), `<div class="card empty" style="margin-top: 16px">${all.length
       ? `<b>Nothing matches</b><p>Nothing fits this filter${query ? " and search" : ""}.</p><button type="button" data-act="clear-filters">Show all</button>`
-      : `<b>Nothing yet</b><p>What Bee records shows up here a few minutes after it is finished${last.since ? `, from ${esc(stamp(last.since))} on` : ""}. To choose where a conversation goes, say a <a href="#rules/tags">tag</a>.</p>`}</div>`);
+      : `<b>Nothing yet</b><p>What Bee records shows up here a few minutes after it is finished${last.since ? `, from ${esc(stamp(last.since))} on` : ""}. To choose where a conversation goes, say a <a href="#routes/tags">tag</a>.</p>`}</div>`);
     return;
   }
 
@@ -1401,6 +1704,186 @@ function renderLog(scroll) {
   if (scroll || atBottom) v.scrollTop = v.scrollHeight;
 }
 
+// ---- routes: what goes where, and why
+let tryResult = null, routeEditing = null;
+const itemTypes = () => catalogData?.itemTypes?.map((t) => t.type) ?? Object.keys(TYPES);
+const typeWord = (t) => cap(own(TYPES, t)?.[1] ?? `${t}s`);
+
+function renderRoutes() {
+  const map = last?.map;
+  if (!map) return;
+  const owner = isOwner();
+  paint($("#routeCards"), `<div class="card list">${map.routes.map((r) => {
+    const conv = r.on.includes("conversation"), also = r.takes.map((t) => t.text);
+    const gets = conv
+      ? (r.when.length ? `<ul>${r.when.map((w) => `<li>${esc(w.text)}</li>`).join("")}</ul>`
+        : `<p class="rt-none">Nothing sends a conversation here yet. Give it a phrase under <a href="#routes/tags">Tags</a>, or pick it by hand on Activity.</p>`)
+        + (also.length ? `<p class="rt-none" style="margin-top: 6px">Also gets ${esc(andList(also))}.</p>` : "")
+      : `<ul>${also.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`;
+    const to = r.to.map((t) => {
+      const only = t.only.length ? `<small class="only">only ${esc(andList(t.only.map((o) => o.label)))}</small>` : "";
+      return `<li><span class="dot ${t.ready === false ? "warn" : t.ready ? "ok" : ""}"></span><span><b>${esc(t.destination)}</b>${t.label && t.label !== t.destination ? `<small>${esc(t.label)}</small>` : ""}${only}${t.ready === false ? `<a href="#destinations">Finish setup</a>` : ""}</span></li>`;
+    }).join("");
+    return `<div class="rt">
+      <div class="rt-h">${routeChip(r.name)}<span class="rt-d">${esc(r.description)}</span>${owner ? `<button type="button" class="link" data-act="edit-route" data-name="${esc(r.name)}" data-fk="er:${esc(r.name)}">Edit</button>` : ""}</div>
+      <div class="rt-b">
+        <div><h3>${conv ? "Gets a conversation when" : "Gets"}</h3>${gets}</div>
+        <div><h3>Delivers to</h3><ul class="rt-to">${to}</ul></div>
+      </div></div>`;
+  }).join("")}</div>`);
+
+  const conv = map.conversationRoutes, who = map.decider, fb = config?.rules?.fallback ?? null;
+  const pick = conv.length > 1 && config ? `<div class="fb"><label for="fallbackPick">${esc(who ? `When ${who} isn’t sure, a conversation goes to` : "When no rule places a conversation, it goes to")}</label>
+    <select id="fallbackPick" data-fk="fallbackPick">${conv.map((r) => `<option value="${esc(r)}" ${r === fb ? "selected" : ""}>${esc(r)}</option>`).join("")}<option value="" ${fb == null ? "selected" : ""}>Nowhere: skip it</option></select></div>` : "";
+  paint($("#skipCard"), `<div class="card pad skipcard">
+    <h3>A conversation is skipped when</h3>
+    ${map.skipped.length ? `<ul>${map.skipped.map((x) => `<li>${esc(x.text)}</li>`).join("")}</ul>` : `<p class="rt-none">Never. Every conversation is kept.</p>`}
+    ${pick}
+    <p class="order">${esc(map.order)}</p>
+  </div>`);
+}
+
+/** The places a try can be set in: your saved places, and the venues of your schedules. */
+function fillTryPlaces() {
+  const sel = $("#tryForm").elements.place, was = sel.value, seen = new Set();
+  const names = [...(config.rules.places ?? []).map((p) => [p.name, p.name]), ...(config.rules.schedules ?? []).filter((s) => s.near).map((s) => [s.name, `${s.name} (its venue)`])]
+    .filter(([v]) => !seen.has(v) && seen.add(v));
+  paint(sel, `<option value="">Anywhere</option>${names.map(([v, l]) => `<option value="${esc(v)}" ${v === was ? "selected" : ""}>${esc(l)}</option>`).join("")}`);
+}
+function renderTry() {
+  const r = tryResult;
+  paint($("#tryResult"), r ? `<div class="try-out">${r.route ? routeChip(r.route) : ""}${kindChip(r.kind)}${esc(r.sentence)}<small>${r.words != null ? `${esc(plural(r.words, "word"))}. ` : ""}Nothing was sent, and no one was asked: this goes by your rules alone.</small></div>` : "");
+}
+$("#tryForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget, msg = $("#tryMsg"), input = { text: f.elements.text.value.trim() };
+  if (f.elements.at.value) {
+    const at = new Date(f.elements.at.value);
+    if (!Number.isNaN(at.getTime())) input.at = at.toISOString();
+  }
+  if (f.elements.place.value) input.place = f.elements.place.value;
+  if (!input.text && !input.at && !input.place) { f.elements.text.focus(); return say(msg, "Type what would be said first.", "err"); }
+  say(msg, "Looking…");
+  try { tryResult = await api("POST", "/api/try", input); say(msg, ""); }
+  catch (err) { tryResult = null; say(msg, err.message, "err"); }
+  renderTry();
+});
+
+function openRouteForm(name) {
+  const f = $("#routeForm"), r = name ? last?.map?.routes.find((x) => x.name === name) : null;
+  if (name && !r) return;
+  routeEditing = { name: name ?? null, was: r ?? null };
+  const who = last?.map?.decider, on = r?.on ?? ["conversation"];
+  const uses = new Map((r?.to ?? []).map((t) => [t.destination, t]));
+  const phrases = (r?.when ?? []).filter((w) => w.by === "tag").flatMap((w) => w.phrases ?? []);
+  f.innerHTML = `
+    <div class="form-h"><h2>${name ? `Edit ${esc(name)}` : "Add a route"}</h2></div>
+    <div class="fields">
+      <label class="field">Name<input name="name" required maxlength="40" value="${esc(name ?? "")}" placeholder="Ideas" autocomplete="off"></label>
+      <label class="field">What belongs in it (optional)<input name="description" maxlength="400" value="${esc(r?.description ?? "")}" placeholder="Things I think of on a walk: product ideas, half-made plans." autocomplete="off">
+        <div class="hint">${who ? `${esc(cap(who))} reads this to tell your routes apart when you say no phrase.` : "A note to yourself. A classifier would read it, and none is set up."}</div></label>
+      <div><div class="sub-h" id="rfTakes" style="margin-top: 0">It takes</div>
+        <div class="checks" role="group" aria-labelledby="rfTakes">${itemTypes().map((t) => `<label class="check"><input type="checkbox" data-on="${esc(t)}" ${on.includes(t) ? "checked" : ""}> ${esc(typeWord(t))}</label>`).join("")}</div>
+        <div class="hint">Conversations are sorted by your rules, one route each. The others go to every route that takes them.</div></div>
+      <div><div class="sub-h" id="rfTo" style="margin-top: 0">It delivers to</div>
+        <div class="checks" role="group" aria-labelledby="rfTo">${dests().map((d) => {
+          const u = uses.get(d.name);
+          return `<label class="check"><input type="checkbox" data-to="${esc(d.name)}" ${u ? "checked" : ""}> ${esc(d.name)}${u?.only.length ? ` <small>(only ${esc(andList(u.only.map((o) => o.label)))})</small>` : ""}${d.alerts && !u ? " <small>(takes alerts)</small>" : ""}</label>`;
+        }).join("")}</div>
+        <div class="hint">Add one, or finish setting one up, under <a href="#destinations">Destinations</a>.</div></div>
+      <label class="field">${name ? "More phrases that send a conversation here (optional)" : "Say this to send a conversation here (optional)"}<input name="phrases" placeholder="bee ideas, save this idea" autocapitalize="off" autocomplete="off">
+        <div class="hint">Phrases, with commas between.${phrases.length ? ` It already has ${esc(andList(phrases.map((p) => `“${p}”`)))}. Change those under <a href="#routes/tags">Tags</a>.` : ""}</div></label>
+    </div>
+    <div class="confirm" data-confirm hidden></div>
+    <div class="actions"><span class="msg" role="status"></span>${name ? `<button type="button" class="link danger" data-act="remove-route">Remove…</button>` : ""}<button type="button" class="link" data-act="close-route">Cancel</button><button class="primary">${name ? "Save route" : "Add route"}</button></div>`;
+  $("#addRoute").hidden = true;
+  say($("#routeMsg"), "");
+  reveal(f);
+}
+function closeRouteForm() {
+  const f = $("#routeForm");
+  f.hidden = true; f.innerHTML = "";
+  routeEditing = null;
+  $("#addRoute").hidden = false;
+}
+$("#addRoute").addEventListener("click", () => {
+  if (!ownerGate($("#view-routes"), $("#routeMsg"), "Unlock first: adding a route is the owner’s to do.")) return;
+  openRouteForm(null);
+});
+$("#routeForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget, st = routeEditing, msg = $(".actions .msg", f);
+  if (!st || busy.has("routeform")) return;
+  const name = f.elements.name.value.trim(), description = f.elements.description.value.trim();
+  const on = $$("[data-on]", f).filter((el) => el.checked).map((el) => el.dataset.on);
+  const picked = $$("[data-to]", f).filter((el) => el.checked).map((el) => el.dataset.to);
+  const phrases = f.elements.phrases.value.split(",").map((x) => x.trim()).filter(Boolean);
+  if (!on.length) return say(msg, "Tick at least one thing for it to take.", "err");
+  if (!picked.length) return say(msg, "Tick at least one destination for it to deliver to.", "err");
+  if (phrases.length && !on.includes("conversation")) return say(msg, "Phrases sort conversations, and this route doesn’t take them. Tick Conversations, or leave the phrases out.", "err");
+  if (!st.name && allRoutes().some((r) => r.toLowerCase() === name.toLowerCase())) return say(msg, `${name} is already a route. Edit that one instead.`, "err");
+  if (editing()) return say(msg, "Finish what you have open under Tags, Schedules, Places or General first.", "err");
+
+  // Only what was changed here is asked for, so whatever else the route has stays as it is.
+  const spec = { name: st.name ?? name };
+  if (st.name && name !== st.name) spec.renameTo = name;
+  if (description !== (st.was?.description ?? "")) spec.description = description;
+  if (!st.was || !same([...on].sort(), [...st.was.on].sort())) spec.on = on;
+  const had = st.was?.to ?? [];
+  if (!st.was || !same([...picked].sort(), had.map((t) => t.destination).sort())) {
+    // What it already sent to keeps its place and its limits. What is new goes after.
+    const kept = had.filter((t) => picked.includes(t.destination)).map((t) => (t.only.length ? { destination: t.destination, kinds: t.only.map((o) => o.kind) } : t.destination));
+    spec.destination = [...kept, ...picked.filter((d) => !had.some((t) => t.destination === d))];
+  }
+  if (phrases.length) spec.tags = [{ phrases }];
+  if (Object.keys(spec).length === 1) return say(msg, "Nothing to save: it is as it was.");
+
+  busy.add("routeform"); say(msg, "Saving…");
+  try {
+    const res = await ownerRequest("upsert_route", { spec, apply: true });
+    closeRouteForm();
+    say($("#routeMsg"), saidOf(res), "ok");
+    await afterSetupChange();
+  } catch (err) {
+    if (err.status === 401) lockOwner(true);
+    say(msg, err.message, "err");
+  }
+  busy.delete("routeform");
+});
+
+/** Asks the router what taking something away would do, and shows that with the button that does it. */
+async function confirmRemoval(form, action, name, yes) {
+  const box = $("[data-confirm]", form), msg = $(".actions .msg", form);
+  say(msg, "Checking…");
+  try {
+    const res = await ownerRequest(action, { spec: { name, detach: true } });
+    const waiting = action === "delete_destination" ? (last?.waiting ?? []).filter((w) => w.destination === name).length : 0;
+    box.innerHTML = `<b>Remove ${esc(name)}?</b><ul>${res.summary.map((x) => `<li>${esc(x)}</li>`).join("")}${waiting
+      ? `<li>${esc(plural(waiting, "item"))} still waiting for it ${waiting === 1 ? "stays" : "stay"} queued and ${waiting === 1 ? "goes" : "go"} nowhere.</li>` : ""}</ul>
+      <div class="del-a"><button type="button" class="danger solid" data-act="${yes}">Remove ${esc(name)}</button><button type="button" class="link" data-act="confirm-no">Keep it</button></div>`;
+    box.hidden = false;
+    box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    say(msg, "");
+  } catch (err) {
+    if (err.status === 401) lockOwner(true);
+    say(msg, err.message, "err");
+  }
+}
+async function removeNamed(form, action, name, close, msgEl) {
+  const msg = $(".actions .msg", form);
+  for (const b of $$("button", form)) b.disabled = true;
+  try {
+    const res = await ownerRequest(action, { spec: { name, detach: true }, apply: true });
+    close();
+    say(msgEl, saidOf(res), "ok");
+    await afterSetupChange();
+  } catch (err) {
+    for (const b of $$("button", form)) b.disabled = false;
+    if (err.status === 401) lockOwner(true);
+    say(msg, err.message, "err");
+  }
+}
+
 // ---- taps
 function arm(key) {
   clearTimeout(armTimer);
@@ -1408,12 +1891,13 @@ function arm(key) {
   armTimer = setTimeout(() => { armed = null; repaintArmed(); }, 5000);
   repaintArmed();
 }
-function repaintArmed() { if (last) { renderNeeds(); renderFeed(); } if (config) renderLists(); }
+function repaintArmed() { if (last) { renderNeeds(); renderFeed(); renderDestinations(); } if (config) renderLists(); }
 
 async function runArmed(key) {
   clearTimeout(armTimer);
   armed = null;
   const [what, a, b] = key.split("|");
+  if (what === "desttest") return sendTest(key.slice(what.length + 1), key);
   if (what === "resend") {
     const x = itemByKey(a);
     if (!x) return repaintArmed();
@@ -1482,10 +1966,10 @@ document.addEventListener("click", async (e) => {
     deletePlans.set(key, { loading: true, fromBee: false });
     renderFeed();
     try {
-      const plan = await api("POST", "/api/delete/preview", { key }, editorToken);
+      const plan = await api("POST", "/api/delete/preview", { key }, ownerKey || null);
       deletePlans.set(key, { loading: false, plan, fromBee: false });
     } catch (err) {
-      if (err.status === 401) lockEditor(true);
+      if (err.status === 401) lockOwner(true);
       deletePlans.set(key, { loading: false, error: err.message });
     }
     return renderFeed();
@@ -1495,7 +1979,7 @@ document.addEventListener("click", async (e) => {
     const key = el.dataset.key, st = deletePlans.get(key), id = `del:${key}`, purge = act === "del-purge";
     busy.add(id); renderFeed();
     try {
-      const res = await api("POST", "/api/delete", { key, fromBee: Boolean(st?.fromBee), purge }, editorToken);
+      const res = await api("POST", "/api/delete", { key, fromBee: Boolean(st?.fromBee), purge }, ownerKey || null);
       deletePlans.delete(key);
       if (res.purged) { expanded.delete(key); previews.delete(key); }
       const del = res.results.filter((r) => r.status === "deleted").length;
@@ -1510,7 +1994,7 @@ document.addEventListener("click", async (e) => {
       if (res.bee) bits.push(res.bee.deleted ? "deleted from Bee" : `Bee: ${res.bee.error}`);
       toast(`${bits.join(". ")}.`);
     } catch (err) {
-      if (err.status === 401) lockEditor(true);
+      if (err.status === 401) lockOwner(true);
       toast(`Couldn’t delete it. ${err.message}`);
     }
     busy.delete(id);
@@ -1524,6 +2008,19 @@ document.addEventListener("click", async (e) => {
     busy.delete(id);
     return refresh();
   }
+  if (act === "lock") { lockOwner(); return toast("Locked."); }
+  if (act === "del-unlock") { delUnlock = delUnlock === el.dataset.key ? null : el.dataset.key; return renderFeed(); }
+  if (act === "copy") return copyFrom(el);
+  if (act === "edit-route") return isOwner() ? openRouteForm(el.dataset.name) : null;
+  if (act === "close-route") return closeRouteForm();
+  if (act === "remove-route") return routeEditing?.name ? confirmRemoval($("#routeForm"), "delete_route", routeEditing.name, "remove-route-yes") : null;
+  if (act === "remove-route-yes") return routeEditing?.name ? removeNamed($("#routeForm"), "delete_route", routeEditing.name, closeRouteForm, $("#routeMsg")) : null;
+  if (act === "confirm-no") { const box = el.closest("[data-confirm]"); box.hidden = true; box.innerHTML = ""; return; }
+  if (act === "edit-dest") return isOwner() ? openDestEdit(el.dataset.name) : null;
+  if (act === "close-dest") return closeDestForm();
+  if (act === "pick-preset") return openPresetForm(el.dataset.preset);
+  if (act === "remove-dest") return destEditing?.mode === "edit" ? confirmRemoval($("#destForm"), "delete_destination", destEditing.name, "remove-dest-yes") : null;
+  if (act === "remove-dest-yes") return destEditing?.mode === "edit" ? removeNamed($("#destForm"), "delete_destination", destEditing.name, closeDestForm, $("#destMsg")) : null;
   if (act === "ov") return setOverride({ mode: el.dataset.route, kind: el.dataset.kind || null, minutes: overrideMinutes() });
   if (act === "ov-add") {
     const ov = last?.override;
@@ -1634,7 +2131,7 @@ async function rereadConfig() {
   renderConfig();
 }
 
-/** Said on Rules and Settings while the config file holds an edit the router hasn't read. */
+/** Said on Routes, Destinations and Settings while the config file holds an edit the router hasn't read. */
 function renderFileNote() {
   const html = config?.fileChanged ? notice("", "The config file was edited by hand",
     "The router hasn’t read it since, so nothing can be saved from here: saving would undo that edit. Restart the router, or reload it, and this goes away.") : "";
@@ -1699,9 +2196,7 @@ function renderWords() {
     ? ` A conversation shorter than ${esc(r.minWords)} words is skipped, unless a tag or Activity says where it goes.` : ""}`);
   paint($("#aboutHint"), who === "Claude" ? "Helps Claude tell your routes apart when you don’t say a tag."
     : who ? "Passed to your classifier with every question." : "Only a classifier reads this, and none is set up.");
-  paint($("#fallbackLabel"), who === "Claude" ? "When Claude isn’t sure, send to" : who ? "When your classifier isn’t sure, send to" : "When no rule places a conversation, send to");
   for (const n of $$("[data-needs-classifier]")) n.hidden = !who;
-  $("#fallbackField").hidden = routes().length < 2;   // with one route there is nothing to choose
   $("#modelField").hidden = r.classifier?.type !== "claude-cli";
   $("#alertField").hidden = !dests().some((d) => d.alerts);   // with nowhere to send an alert, there is nothing to time
   const st = last?.status;
@@ -1746,11 +2241,11 @@ function renderConfig() {
   renderFileNote();
   renderLists();
   renderWords();
+  fillTryPlaces();
   if (!tagsDirty) { tagsBase = config.rules.tags ?? []; $("#tagList").innerHTML = tagsBase.map((t, i) => tagRow(t, i)).join(""); }
   if (!settingsDirty) {
     const f = $("#settingsForm"), r = config.rules, model = r.classifier?.model || "sonnet";
     f.about.value = config.about ?? "";
-    f.fallback.innerHTML = `${routeOptions(r.fallback)}<option value="" ${r.fallback == null ? "selected" : ""}>Nowhere: skip it</option>`;
     f.minWords.value = r.minWords;
     f.tagWindowWords.value = r.tagWindowWords;
     f.finalizeGraceSeconds.value = config.bee.finalizeGraceSeconds;
@@ -1763,6 +2258,17 @@ function renderConfig() {
     renderRetryWords();
   }
   if (last) renderLive();
+}
+
+/** The route a conversation goes to when nothing else says. Picked on the Routes overview, and saved at once. */
+async function saveFallback(fallback) {
+  const who = last?.map?.decider;
+  if (await save(() => ({ rules: { fallback } }), null, "fallback")) {
+    toast(`Saved. ${who ? `When ${who} isn’t sure, a conversation` : "A conversation that no rule places"} ${fallback ? `goes to ${fallback}` : "is skipped"}.`);
+    return refresh();
+  }
+  painted.delete($("#skipCard"));   // not saved: the picker goes back to what is
+  renderRoutes();
 }
 
 // ---- schedules
@@ -1840,7 +2346,7 @@ $("#scheduleForm").addEventListener("submit", async (ev) => {
     catch { return fail("That isn’t a time zone. Pick one from the list, like America/Chicago, or leave it empty."); }
   }
   if (from && to && to < from) return fail("It ends before it starts. Fix the dates.");
-  if (!from && !to && !days.length && !f.open.value && !near) return fail("Give it dates, days, hours or a venue. One that is always on is what the fallback under Settings is for.");
+  if (!from && !to && !days.length && !f.open.value && !near) return fail("Give it dates, days, hours or a venue. One that is always on is what the fallback on the Routes overview is for.");
 
   // Keys this form doesn't know are kept, and nothing is written for a part that was left empty.
   const s = { ...without(old, SCHEDULE_KEYS), name: f.name.value.trim(), route: f.route.value };
@@ -1964,7 +2470,7 @@ function setTagsDirty(on) { tagsDirty = on; $("#discardTags").hidden = !on; }
 function tagsChanged() { setTagsDirty(true); say($("#tagMsg"), "Not saved yet."); }
 $("#tagList").addEventListener("input", tagsChanged);
 $("#addTag").addEventListener("click", () => {
-  if (!routes().length) return say($("#tagMsg"), "No route takes conversations yet. Add one in the config file first.", "err");
+  if (!routes().length) return say($("#tagMsg"), "No route takes conversations yet. Add one under Routes first.", "err");
   $("#tagList").insertAdjacentHTML("beforeend", tagRow({ phrases: [], route: routes()[0] }));
   $("#tagList .tagrow:last-child .phr").focus();
   tagsChanged();
@@ -1998,7 +2504,6 @@ $("#settingsForm").addEventListener("submit", (ev) => {
   const waits = readWaits(f.backoffSeconds.value);
   if (!waits) return say(msg, "The waits are seconds with commas between, each 1 or more, like 60, 120, 300, 900. Fix them, then save again.", "err");
   if (f.about.value.trim() !== (config.about ?? "")) patch.about = f.about.value.trim();
-  if (!$("#fallbackField").hidden && (f.fallback.value || null) !== (r.fallback ?? null)) rules.fallback = f.fallback.value || null;
   if (numbers.minWords !== r.minWords) rules.minWords = numbers.minWords;
   if (numbers.tagWindowWords !== r.tagWindowWords) rules.tagWindowWords = numbers.tagWindowWords;
   if (!$("#modelField").hidden && f.model.value !== (r.classifier?.model || "sonnet")) rules.classifier = { model: f.model.value };
@@ -2016,17 +2521,55 @@ $("#settingsForm").addEventListener("submit", (ev) => {
   save(() => patch, msg, "settings");
 });
 
-// ---- full config. The key and draft live in this tab only.
+// ---- settings: the other ways in, and the whole config as JSON. A draft lives in this tab only.
+function renderConnect() {
+  const path = ownerData?.path ?? null, at = location.origin;
+  paint($("#agentSetup"), esc(`{\n  "mcpServers": {\n    "worker-bee": {\n      "command": "bee-router",\n      "args": ["mcp", "--config", ${JSON.stringify(path ?? "/path/to/bee-router.json")}]\n    }\n  }\n}`));
+  paint($("#agentPath"), path ? "With your own config file’s path." : "Put your config file’s path in place of /path/to/bee-router.json.");
+  paint($("#httpSetup"), esc(`# What it is doing, and what it has routed
+curl -s ${at}/api/status
+
+# Where a conversation would go. Nothing is sent
+curl -s -X POST ${at}/api/try \\
+  -H 'Content-Type: application/json' -H 'X-Bee-Console: 1' \\
+  -d '{"text": "bee work, the Northwind pilot"}'
+
+# What a change would do, asked as the owner. With "apply": true it is made
+curl -s -X POST ${at}/api/editor \\
+  -H 'Content-Type: application/json' -H 'X-Bee-Console: 1' \\
+  -H "X-Worker-Bee-Key: $(bee-router config-key)" \\
+  -d '{"action": "upsert_route", "spec": {"name": "Ideas", "destination": "notes", "tags": ["bee ideas"]}}'`));
+}
+/** The links into the documentation, once the router has said where that is. */
+function applyDocs() {
+  for (const a of $$("[data-doc]")) {
+    const url = doc(a.dataset.doc);
+    if (!url) continue;
+    a.href = url;
+    a.closest("[data-doc-line]").hidden = false;
+  }
+}
+/** Copies what an element says. Where the clipboard is out of reach it is selected, ready to copy by hand. */
+async function copyFrom(button) {
+  const from = document.getElementById(button.dataset.from);
+  if (!from) return;
+  try { await navigator.clipboard.writeText(from.textContent); button.textContent = "Copied"; }
+  catch {
+    const range = document.createRange();
+    range.selectNodeContents(from);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    button.textContent = "Selected";
+  }
+  setTimeout(() => { button.textContent = "Copy"; }, 1500);
+}
+
 const editorText = $("#configJSON"), editorMsg = $("#editorMsg");
-let tailscaleOwner = window.isSecureContext && document.body.dataset.tailscaleOwner === "true";
-let openOnVisit = tailscaleOwner;
-$("#unlockEditor").hidden = tailscaleOwner;
-let editorToken = "", editorState = null, proof = null, editorBusy = false, editorTimer;
-let checkingEditor = false, reviewedId;
+let editorState = null, proof = null, editorBusy = false, checkingEditor = false, reviewedId, openOnVisit = true;
 
 async function checkEditor() {
   const loaded = editorState;
-  if (!loaded || checkingEditor || editorBusy || view !== "settings" || sub.settings !== "config") return;
+  if (!loaded || checkingEditor || editorBusy || view !== "settings" || sub.settings !== "advanced") return;
   checkingEditor = true;
   try {
     const state = await editorRequest("status");
@@ -2045,59 +2588,60 @@ async function checkEditor() {
     $("#agentDraft").hidden = !state.proposal;
   } catch (err) {
     if (loaded !== editorState || editorBusy) return;
-    if (err.status === 401) lockEditor(true);
+    if (err.status === 401) lockOwner(true);
     if (err.status === 409) resetReview();
     say(editorMsg, err.message, "err");
   } finally { checkingEditor = false; }
 }
 
-function renderMap() {
-  paint($("#routeMap"), routeInfo().map(r =>
-    `<div><span>${routeChip(r.name)}<small>${esc(r.on.map(typeLabel).join(", "))}</small></span><span>${esc(r.to.join(", "))}</span></div>`
-  ).join(""));
-}
-
-const pretty = v => JSON.stringify(v, null, 2);
+const pretty = (v) => JSON.stringify(v, null, 2);
 function resetReview() {
   proof = reviewedId = null;
   $("#draftDiff").hidden = $("#applyEditor").hidden = true;
   $("#previewEditor").hidden = false;
   $("#diffList").replaceChildren();
-  $("#diffWarnings").textContent = "";
+  $("#diffSays").replaceChildren();
+  $("#diffNeeds").textContent = $("#diffWarnings").textContent = "";
 }
-function lockEditor(denied = false) {
-  if (denied) tailscaleOwner = false;
-  clearTimeout(editorTimer);
-  editorToken = editorText.value = $("#editorKey").value = "";
+/** What of the editor shows: nothing until it is opened, and the way to open it only for the owner. */
+function renderAdvanced() {
+  const open = Boolean(editorState);
+  $("#openEditor").hidden = open || !isOwner();
+  $("#closeEditor").hidden = $("#editorBody").hidden = !open;
+}
+/** Puts the editor away with whatever was typed into it. The owner's key, if there is one, is kept. */
+function closeEditor() {
+  editorText.value = "";
   editorState = null;
-  deletePlans.clear();
   resetReview();
-  $("#unlockEditor").hidden = tailscaleOwner;
-  $("#openEditor").hidden = !tailscaleOwner;
-  $("#lockEditor").hidden = $("#editorBody").hidden = true;
+  renderAdvanced();
   say(editorMsg, "");
-  if (last) renderFeed();
 }
 function displayConfig(data) {
   editorState = data;
   editorText.value = pretty(data.config);
   editorText.scrollTop = 0;
   resetReview();
-  $("#openEditor").hidden = $("#unlockEditor").hidden = true;
-  $("#lockEditor").textContent = tailscaleOwner ? "Close editor" : "Lock editor";
-  $("#lockEditor").hidden = $("#editorBody").hidden = false;
   $("#restoreEditor").hidden = !data.hasBackup;
   $("#agentDraft").hidden = !data.proposal;
-  if (last) renderFeed();
+  renderAdvanced();
 }
 function showReview(data, heading) {
   resetReview();
   if (!data.changes.length) return say(editorMsg, "Valid JSON. No changes to save.", "ok");
   proof = data.proof;
   $("#diffHeading").textContent = heading;
+  // What it does, in sentences, ahead of the JSON it changes.
+  for (const line of data.summary ?? []) {
+    const li = document.createElement("li");
+    li.textContent = line;
+    $("#diffSays").append(li);
+  }
+  const needs = data.needs ?? [];
+  $("#diffNeeds").textContent = needs.length ? `Without a value: ${andList(needs)}. What needs ${needs.length > 1 ? "them" : "it"} waits until you give ${needs.length > 1 ? "them" : "it"} one under Destinations.` : "";
   for (const change of data.changes) {
     const field = document.createElement("strong");
-    field.textContent = change.path.map(k => JSON.stringify(k)).join(" / ") + (change.order ? " (key order)" : "");
+    field.textContent = change.path.map((k) => JSON.stringify(k)).join(" / ") + (change.order ? " (key order)" : "");
     $("#diffList").append(field);
     for (const [side, prefix] of [["before", "− "], ["after", "+ "]]) {
       if (!Object.hasOwn(change, side)) continue;
@@ -2116,12 +2660,12 @@ function showReview(data, heading) {
 function discardDraft() {
   return !editorState || editorText.value === pretty(editorState.config) || confirm("Discard the unsaved JSON changes?");
 }
-const editorRequest = (action, body = {}) => api("POST", "/api/editor", { action, base: editorState?.version, ...body }, editorToken);
+const editorRequest = (action, body = {}) => ownerRequest(action, { base: editorState?.version, ...body });
 async function editorAction(action) {
   if (editorBusy || saving) return;
   if (["reload", "review", "restore"].includes(action) && !discardDraft()) return;
-  if (action === "apply" && editing()) return say(editorMsg, "Finish your open Rules or General edits before applying this config.", "err");
-  const token = editorToken;
+  if (action === "apply" && editing()) return say(editorMsg, "Finish what you have open under Routes or General before applying this config.", "err");
+  const seq = ownerSeq;
   editorBusy = true;
   editorText.readOnly = true;
   const buttons = $$("#configPanel button");
@@ -2129,12 +2673,10 @@ async function editorAction(action) {
   say(editorMsg, "Checking…");
   try {
     if (action === "unlock" || action === "reload") {
-      const data = await editorRequest("read");
-      if (token !== editorToken) return;
+      const data = await ownerRequest("read");
+      if (seq !== ownerSeq) return;
+      ownerData = data; ownerAt = Date.now();
       displayConfig(data);
-      clearTimeout(editorTimer);
-      if (token) editorTimer = setTimeout(() => { lockEditor(); say(editorMsg, "Key expired. Unlock again to continue."); },
-        Math.max(0, Number(token.split(".")[1]) - clock()));
       say(editorMsg, data.proposal ? "Review the pending agent proposal above." : "");
     } else if (action === "dismiss") {
       await editorRequest("dismiss", { id: editorState.proposal });
@@ -2143,9 +2685,9 @@ async function editorAction(action) {
       say(editorMsg, "Proposal dismissed.");
     } else if (action === "review" || action === "restore") {
       const data = await editorRequest(action, { id: editorState.proposal });
-      if (token !== editorToken) return;
+      if (seq !== ownerSeq) return;
       editorText.value = pretty(data.config);
-      showReview(data, action === "restore" ? "Restore previous version" : "Agent proposal");
+      showReview(data, action === "restore" ? "Restore previous version" : "What the agent proposes");
       if (action === "review") reviewedId = editorState.proposal;
     } else {
       const draft = JSON.parse(editorText.value);
@@ -2154,19 +2696,18 @@ async function editorAction(action) {
         say(editorMsg, "Formatted. Nothing saved.");
       } else if (action === "preview") {
         const data = await editorRequest("preview", { config: draft });
-        if (token === editorToken) showReview(data, "Review changes");
+        if (seq === ownerSeq) showReview(data, "Review changes");
       } else if (action === "apply") {
         const result = await editorRequest("apply", { config: draft, proof, id: reviewedId });
-        if (token !== editorToken) return;
-        displayConfig({ config: draft, version: result.version, hasBackup: true });
+        if (seq !== ownerSeq) return;
+        displayConfig({ ...editorState, config: draft, version: result.version, hasBackup: true, proposal: null });
         say(editorMsg, "Saved and applied. You can preview the previous version.", "ok");
-        destCheck = null;
-        await refresh();
-        await rereadConfig();
+        await afterSetupChange();
       }
     }
   } catch (err) {
-    if (err.status === 401 || action === "unlock") lockEditor(err.status === 401);
+    if (err.status === 401) lockOwner(true);
+    else if (action === "unlock") closeEditor();
     if (err.status === 409) resetReview();
     say(editorMsg, err.message, "err");
   } finally {
@@ -2175,59 +2716,50 @@ async function editorAction(action) {
     for (const b of buttons) b.disabled = false;
   }
 }
-function openWithTailscale() {
-  $("#openEditor").hidden = false;
-  if (!tailscaleOwner || editorBusy || saving) return;
-  editorToken = null; // No grant to send or expire. Serve identifies each request.
-  editorAction("unlock");
-}
-$("#openEditor").onclick = openWithTailscale;
-$("#unlockEditor").addEventListener("submit", e => {
-  e.preventDefault();
-  if (editorBusy || saving) return;
-  if (!window.isSecureContext) return say(editorMsg, "Open the console over HTTPS or localhost before unlocking.", "err");
-  editorToken = $("#editorKey").value.trim();
-  $("#editorKey").value = "";
-  editorAction("unlock");
-});
-$("#lockEditor").onclick = () => { if (discardDraft()) lockEditor(); };
-addEventListener("pagehide", () => lockEditor());
+$("#openEditor").onclick = () => editorAction("unlock");
+$("#closeEditor").onclick = () => { if (discardDraft()) closeEditor(); };
+addEventListener("pagehide", () => lockOwner());
 editorText.oninput = () => { resetReview(); say(editorMsg, "Unsaved changes."); };
 for (const [id, action] of Object.entries({
   reloadEditor: "reload", formatEditor: "format", previewEditor: "preview", applyEditor: "apply",
   restoreEditor: "restore", reviewDraft: "review", dismissDraft: "dismiss",
 })) $("#" + id).onclick = () => editorAction(action);
-$("#copySetup").onclick = async e => {
-  const button = e.currentTarget;
-  try {
-    await navigator.clipboard.writeText($("#agentSetup").textContent);
-    button.textContent = "Copied";
-  } catch {
-    const range = document.createRange();
-    range.selectNodeContents($("#agentSetup"));
-    getSelection().removeAllRanges();
-    getSelection().addRange(range);
-    button.textContent = "Selected";
-  }
-  setTimeout(() => { button.textContent = "Copy setup"; }, 1500);
-};
-
 
 // ---- destinations
+let destEditing = null;        // the form that is open: { mode: "add", preset } or { mode: "edit", name, was, type, routes, alerts }
+const destTests = new Map();   // what the last test of each came to, sent from this page
+/** The private value a destination is waiting for, when that is all it lacks. */
+const missingValue = (d) => (d.ready ? null : String(d.detail ?? "").match(/^([A-Za-z_][A-Za-z0-9_]*) isn't set\b/)?.[1] ?? null);
+
 function renderDestinations() {
-  const list = dests();
+  const list = dests(), owner = isOwner();
   if (destCheck && Date.now() - destCheck.at > 10 * 60_000) destCheck = null;   // a check says how things were then, not now
   $("#alertTest").hidden = !list.some((d) => d.alerts);
   paint($("#destList"), list.length ? list.map((d) => {
     const t = destCheck?.results?.find((x) => x.name === d.name), ready = t ? t.ready : d.ready;
     const down = !t && d.ready && hasProblem(`dest:${d.name}`);   // set up, but the last delivery couldn't reach it
     const uses = [...(d.routes ?? []).map(routeChip), d.alerts ? `<span class="badge">Alerts</span>` : ""].filter(Boolean).join("");
+    const need = t ? null : missingValue(d), name = esc(d.name), key = `desttest|${d.name}`;
+    const state = down ? "Isn’t answering. What goes to it waits."
+      : need ? `Not set up yet: <code>${esc(need)}</code> has no value. What goes to it waits.`
+      : esc(cap(t ? t.detail : d.detail));
+    const test = destTests.get(d.name);
+    // A new one can be tried before any route sends to it. One that only takes alerts has "Send a test alert" below.
+    const actions = !owner ? "" : [
+      !d.ready ? `<button type="button" data-act="edit-dest" data-name="${name}" data-fk="fin:${name}">Finish setup</button>`
+        : d.routes?.length || !d.alerts ? `<button type="button" class="${armed === key ? "armed" : ""}" data-arm="${esc(key)}" data-fk="${esc(key)}" title="Delivers a made-up item for real, so you can see it arrive." ${busy.has(key) ? "disabled" : ""}>${busy.has(key) ? "Sending…" : armed === key ? "Tap again: it is sent for real" : "Send a test"}</button>` : "",
+      `<button type="button" class="link" data-act="edit-dest" data-name="${name}" data-fk="ed:${name}">Edit</button>`,
+    ].join("");
     return `<div class="dst">
-      <div class="dst-t">${esc(d.name)}${d.label && d.label !== d.name ? `<span>${esc(d.label)}</span>` : ""}</div>
-      <div class="dst-s"><span class="dot ${down ? "bad" : ready ? "ok" : t ? "bad" : "warn"}"></span><span>${down ? "Isn’t answering. What goes to it waits." : esc(cap(t ? t.detail : d.detail))}</span></div>
-      <div class="dst-u">${uses ? `Used by${uses}` : "Nothing sends to it."}</div></div>`;
-  }).join("") : `<div class="empty"><b>No destinations yet</b><p>Add one in Settings → Config.</p></div>`);
+      <div class="dst-t">${name}${d.label && d.label !== d.name ? `<span>${esc(d.label)}</span>` : ""}</div>
+      ${actions ? `<div class="dst-a">${actions}</div>` : ""}
+      <div class="dst-s"><span class="dot ${down ? "bad" : ready ? "ok" : t ? "bad" : "warn"}"></span><span>${state}</span></div>
+      <div class="dst-u">${uses ? `Used by${uses}` : `Nothing sends to it yet.${owner ? " Edit it to choose what does." : ""}`}</div>
+      ${test ? `<div class="dst-r ${test.ok ? "ok" : "err"}">${esc(test.text)}${test.ok && isWeb(test.link) ? ` · ${linkHtml(test.link)}` : ""}</div>` : ""}
+    </div>`;
+  }).join("") : `<div class="empty"><b>No destinations yet</b><p>Add one below.</p></div>`);
 }
+
 $("#checkDest").addEventListener("click", async (e) => {
   const btn = e.currentTarget, msg = $("#destMsg");
   btn.disabled = true; say(msg, "Checking…");
@@ -2250,23 +2782,307 @@ $("#alertTest").addEventListener("click", async (e) => {
   refresh();
 });
 
+/** Delivers one made-up item to a destination, for real. */
+async function sendTest(name, key) {
+  busy.add(key); renderDestinations();
+  try {
+    const r = await ownerRequest("test_destination", { name });
+    const what = `a made-up ${r.sent?.label ?? "item"}${r.sent?.title ? `, “${r.sent.title}”` : ""}`;
+    const more = [r.detail, r.result].filter(Boolean).map(sentence).join(" ");
+    destTests.set(name, r.delivered
+      ? { ok: true, text: `Test delivered at ${timeOf(Date.now())}: ${what}.${more ? ` ${more}` : ""}`, link: r.link }
+      : { ok: false, text: `The test couldn’t be delivered: ${sentence(r.error || "the log says why")}` });
+  } catch (err) {
+    if (err.status === 401) lockOwner(true);
+    destTests.set(name, { ok: false, text: `The test wasn’t sent. ${err.message}` });
+  }
+  busy.delete(key);
+  await refresh();
+}
+
+// ---- adding one: what it is, then the few things that kind needs
+function closeDestForm() {
+  for (const el of [$("#destPicker"), $("#destForm")]) { el.hidden = true; el.innerHTML = ""; }
+  destEditing = null;
+}
+$("#addDest").addEventListener("click", () => {
+  if (!ownerGate($("#view-destinations"), $("#destMsg"), "Unlock first: adding a destination is the owner’s to do.")) return;
+  if (!catalogData) return say($("#destMsg"), "The router hasn’t said what a destination can be. Reload the page and try again.", "err");
+  closeDestForm();
+  say($("#destMsg"), "");
+  const box = $("#destPicker");
+  box.innerHTML = `<div class="form-h"><h2>Where should it deliver?</h2><button type="button" class="link" data-act="close-dest">Cancel</button></div>
+    <div class="presets">${catalogData.presets.map((p) => `<button type="button" class="preset" data-act="pick-preset" data-preset="${esc(p.id)}"><b>${esc(p.title)}</b><span>${esc(p.blurb)}</span></button>`).join("")}</div>
+    <p class="hint">Something else? Anything a destination can be is written out by hand under <a href="#settings/advanced">Settings → Advanced</a>.</p>`;
+  box.hidden = false;
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  $(".preset", box)?.focus({ preventScroll: true });
+});
+
+const rowsFor = (text, least = 3) => Math.min(14, Math.max(least, String(text).split("\n").length + 1));
+/** The routes a destination can be used for, to tick. on: those that use it now. */
+function routeChecks(name, on, withAlerts, alerts) {
+  const limits = new Map((last?.map?.routes ?? []).map((r) => [r.name, r.to.find((t) => t.destination === name)?.only ?? []]));
+  const boxes = routeInfo().map((r) => `<label class="check"><input type="checkbox" data-route="${esc(r.name)}" ${on.includes(r.name) ? "checked" : ""}> ${esc(r.name)}${limits.get(r.name)?.length
+    ? ` <small>(only ${esc(andList(limits.get(r.name).map((o) => o.label)))})</small>` : ""}</label>`).join("");
+  return `<div><div class="sub-h" id="dfUse">Use it for</div>
+    <div class="checks" role="group" aria-labelledby="dfUse">${boxes}${withAlerts ? `<label class="check"><input type="checkbox" data-alerts ${alerts ? "checked" : ""}> Alerts</label>` : ""}</div>
+    <div class="hint">The routes whose items are delivered here.${withAlerts ? " Alerts are short notes about problems, and do best with a destination of their own." : ""}</div></div>`;
+}
+
+/** One question of a preset, as HTML. */
+function presetField(x) {
+  const k = esc(x.key), ph = x.placeholder ? ` placeholder="${esc(x.placeholder)}"` : "", req = x.required && !x.private ? " required" : "";
+  const dflt = x.default === undefined ? "" : typeof x.default === "string" ? x.default : pretty(x.default);
+  const help = [x.help, x.private ? "Kept beside your config file, never in it, and not shown again. Leave it empty to give it later." : ""].filter(Boolean).join(" ");
+  const tail = help ? `<div class="hint">${esc(help)}</div>` : "";
+  if (x.private) return `<label class="field">${esc(x.label)}<input type="${x.key === "url" ? "text" : "password"}" data-v="${k}" autocomplete="off" autocapitalize="off" spellcheck="false"${ph}>${tail}</label>`;
+  if (x.input === "choice") {
+    const cur = x.default ?? x.options[0][0];
+    return `<label class="field">${esc(x.label)}<select data-v="${k}">${x.options.map(([o, l]) => `<option value="${esc(o)}" ${o === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>${tail}</label>`;
+  }
+  if (x.input === "long" || x.input === "args" || x.input === "json") {
+    return `<label class="field">${esc(x.label)}<textarea data-v="${k}" class="${x.input === "long" ? "" : "mono"}" rows="${rowsFor(dflt, x.input === "long" ? 4 : 3)}" spellcheck="${x.input === "long"}" autocapitalize="off"${ph}${req}>${esc(dflt)}</textarea>${tail}</label>`;
+  }
+  return `<label class="field">${esc(x.label)}<input data-v="${k}" value="${esc(dflt)}" autocomplete="off" autocapitalize="off" spellcheck="false"${ph}${req}>${tail}</label>`;
+}
+
+function openPresetForm(id) {
+  const p = catalogData?.presets.find((x) => x.id === id);
+  if (!p) return;
+  closeDestForm();
+  destEditing = { mode: "add", preset: p };
+  const taken = new Set(dests().map((d) => d.name.toLowerCase()));
+  let name = p.name;
+  for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${p.name}-${n}`;
+  const f = $("#destForm"), only = routeInfo().length === 1 ? [routeInfo()[0].name] : [];
+  f.innerHTML = `
+    <div class="form-h"><h2>${esc(p.title)}</h2>${isWeb(p.guide) ? `<a href="${esc(p.guide)}" target="_blank" rel="noopener noreferrer">Step-by-step guide</a>` : ""}</div>
+    ${p.before ? `<p class="hint before">${esc(p.before)}</p>` : ""}
+    <div class="fields">
+      <label class="field">Name<input name="name" required maxlength="40" value="${esc(name)}" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint">What it is called on Activity and in your routes.</div></label>
+      ${p.fields.map(presetField).join("")}
+      ${p.alerts ? `<label class="check" style="margin-top: 0"><input type="checkbox" data-alerts checked> Send alerts here, so Worker Bee can tell you when it needs you</label>` : routeChecks(name, only, false, false)}
+    </div>
+    <div class="actions"><span class="msg" role="status"></span><button type="button" class="link" data-act="close-dest">Cancel</button><button class="primary">Add destination</button></div>`;
+  reveal(f);
+}
+
+// ---- changing one: the settings of its type by name, the rest as JSON
+/** An args list the way its box shows it: one on each line, or as a JSON list when a line couldn't hold one of them. */
+const argsText = (list) => (list.length && list.every((a) => a !== "" && a.trim() === a && !/[\r\n]/.test(a)) && !list[0].startsWith("[") ? list.join("\n") : pretty(list));
+/** What an args box says, read the way the router reads it. */
+function readArgs(text, label) {
+  const t = String(text ?? "").trim();
+  if (!t) return [];
+  if (!t.startsWith("[")) return t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let list = null;
+  try { list = JSON.parse(t); } catch {}
+  if (!Array.isArray(list) || list.some((x) => typeof x !== "string")) throw new Error(`${label}: write the program and one argument on each line, or a JSON list like ["node", "script.mjs"].`);
+  return list;
+}
+/** A body: JSON when it is written as JSON, else the text itself. {{title}} and the like are filled in either way. */
+function readTemplate(text, label) {
+  let v;
+  try { v = JSON.parse(text); } catch { v = undefined; }
+  if (v !== null && typeof v === "object") return v;
+  if (/^\{(?!\{)/.test(text)) throw new Error(`${label}: that starts like JSON but isn’t. Check its commas and quotes.`);
+  return text;
+}
+/** Whether a setting's box can show a value. One written another way is left to the JSON box. */
+function fits(x, v) {
+  if (v === undefined) return true;
+  const isObject = v !== null && typeof v === "object";
+  return ({
+    text: typeof v === "string", number: typeof v === "number", toggle: typeof v === "boolean",
+    choice: typeof v === "string", args: Array.isArray(v) && v.every((a) => typeof a === "string"),
+    json: isObject, template: typeof v === "string" || isObject,
+  })[x.input] ?? false;
+}
+function editField(x, was) {
+  const v = was[x.key], k = esc(x.key), ph = x.placeholder ? ` placeholder="${esc(x.placeholder)}"` : "", req = x.required ? " required" : "";
+  const tail = x.help ? `<div class="hint">${esc(x.help)}</div>` : "";
+  if (x.input === "toggle") return `<div><label class="check" style="margin-top: 0"><input type="checkbox" data-k="${k}" ${(v ?? x.default) ? "checked" : ""}> ${esc(x.label)}</label>${tail}</div>`;
+  if (x.input === "choice") {
+    const cur = v ?? x.default ?? x.options[0][0];
+    const options = x.options.some(([o]) => o === cur) ? x.options : [...x.options, [cur, `As it is written: ${cur}`]];
+    return `<label class="field">${esc(x.label)}<select data-k="${k}">${options.map(([o, l]) => `<option value="${esc(o)}" ${o === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>${tail}</label>`;
+  }
+  if (x.input === "number") return `<label class="field">${esc(x.label)}<input type="number" min="0" step="any" inputmode="decimal" data-k="${k}" value="${esc(v ?? "")}"${ph}>${tail}</label>`;
+  if (x.input === "args" || x.input === "json" || x.input === "template") {
+    const text = v === undefined ? "" : x.input === "args" ? argsText(v) : typeof v === "string" ? v : pretty(v);
+    return `<label class="field">${esc(x.label)}<textarea class="mono" data-k="${k}" rows="${rowsFor(text, 2)}" spellcheck="false" autocapitalize="off"${ph}${req}>${esc(text)}</textarea>${tail}</label>`;
+  }
+  return `<label class="field">${esc(x.label)}<input data-k="${k}" value="${esc(v ?? "")}" autocomplete="off" autocapitalize="off" spellcheck="false"${ph}${req}>${tail}</label>`;
+}
+function secretRow(s, name) {
+  const others = s.usedBy.filter((n) => n !== name), fromEnv = s.set && s.where === "environment";
+  const state = fromEnv ? "Set in the environment Worker Bee runs in. Change it there: it wins over what is kept here."
+    : `${s.set ? "Set" : "Not set yet"}${others.length ? `. Also used by ${andList(others)}` : ""}`;
+  return `<div class="secret"><div><code>${esc(s.name)}</code><small>${esc(state)}</small></div>
+    ${fromEnv ? "<span></span>" : `<input type="${/_URL$/.test(s.name) ? "text" : "password"}" data-secret="${esc(s.name)}" aria-label="${esc(s.name)}" placeholder="${s.set ? "Type a new value to replace it" : "Type its value"}" autocomplete="off" autocapitalize="off" spellcheck="false">`}</div>`;
+}
+
+async function openDestEdit(name) {
+  const data = await loadOwner(true), was = own(data?.config?.destinations, name);
+  if (!was) return say($("#destMsg"), ownerError || `${name} isn’t in the setup any more.`, "err");
+  closeDestForm();
+  say($("#destMsg"), "");
+  const info = destInfo(name), type = own(catalogData?.types, was.type) ?? null;
+  const shown = (type?.fields ?? []).filter((x) => fits(x, was[x.key]));
+  const rest = Object.fromEntries(Object.entries(was).filter(([k]) => k !== "type" && !shown.some((x) => x.key === k)));
+  const secrets = (data.settings ?? []).filter((s) => s.usedBy.includes(name));
+  const more = shown.filter((x) => x.more), extra = more.filter((x) => was[x.key] !== undefined).length + Object.keys(rest).length;
+  destEditing = { mode: "edit", name, was, shown, routes: info?.routes ?? [], alerts: Boolean(info?.alerts) };
+  const restText = Object.keys(rest).length ? pretty(rest) : "";
+  const reference = doc("destinations.html");
+  const f = $("#destForm");
+  f.innerHTML = `
+    <div class="form-h"><h2>Edit ${esc(name)}</h2><span>${esc(type?.title ?? was.type)}</span></div>
+    <div class="fields">
+      ${shown.filter((x) => !x.more).map((x) => editField(x, was)).join("")}
+      ${secrets.length ? `<div><div class="sub-h" style="margin-top: 0">Private values</div>
+        <div class="hint">What is written above as <code>\${NAME}</code>. The value is kept beside your config file, never in it, and isn’t shown again once it is set.</div>
+        <div class="secrets">${secrets.map((s) => secretRow(s, name)).join("")}</div></div>` : ""}
+      ${routeChecks(name, info?.routes ?? [], was.type !== "file", Boolean(info?.alerts))}
+    </div>
+    <details class="more"><summary>More options${extra ? ` (${extra} set)` : ""}</summary>
+      <div class="fields">
+        ${more.map((x) => editField(x, was)).join("")}
+        <label class="field">Other settings, as JSON<textarea class="mono" data-other rows="${rowsFor(restText, 3)}" spellcheck="false" autocapitalize="off" placeholder='{ "label": "Work docs" }'>${esc(restText)}</textarea>
+          <div class="hint">Whatever else this kind of destination takes.${reference ? ` <a href="${esc(reference)}" target="_blank" rel="noopener noreferrer">The reference</a> lists it all.` : ""}</div></label>
+      </div>
+    </details>
+    <div class="confirm" data-confirm hidden></div>
+    <div class="actions"><span class="msg" role="status"></span><button type="button" class="link danger" data-act="remove-dest">Remove…</button><button type="button" class="link" data-act="close-dest">Cancel</button><button class="primary">Save changes</button></div>`;
+  f.hidden = false;
+  f.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  // Opened to finish setting it up: straight to the value it is waiting for.
+  const want = missingValue(info ?? { ready: true });
+  (want && $(`[data-secret="${CSS.escape(want)}"]`, f) || f.elements[0])?.focus({ preventScroll: true });
+}
+
+/** What the edit form says, as settings to set and settings to take away. Throws, in words, when a box can't be read. */
+function readDestEdit(f, st) {
+  const was = st.was, set = {}, unset = [];
+  const put = (key, value) => { if (!same(was[key], value)) set[key] = value; };
+  const drop = (key) => { if (Object.hasOwn(was, key)) unset.push(key); };
+  for (const x of st.shown) {
+    const el = $(`[data-k="${CSS.escape(x.key)}"]`, f), text = el.type === "checkbox" ? "" : el.value.trim();
+    if (x.input === "toggle") {
+      // Written down only when it isn't what leaving it out means.
+      if (el.checked === (was[x.key] ?? x.default)) continue;
+      if (el.checked === x.default) drop(x.key); else put(x.key, el.checked);
+    } else if (x.input === "choice") {
+      const dflt = x.default ?? x.options[0][0];
+      if (text === (was[x.key] ?? dflt)) continue;
+      if (text === dflt) drop(x.key); else put(x.key, text);
+    } else if (text === "") {
+      if (x.required) throw new Error(`${x.label}: this one is needed.`);
+      drop(x.key);
+    } else if (x.input === "number") {
+      if (!Number.isFinite(Number(text))) throw new Error(`${x.label}: a number.`);
+      put(x.key, Number(text));
+    } else if (x.input === "args") put(x.key, readArgs(el.value, x.label));
+    else if (x.input === "json") {
+      let v = null;
+      try { v = JSON.parse(text); } catch {}
+      if (v === null || typeof v !== "object") throw new Error(`${x.label}: that isn’t JSON. It is written like ${x.placeholder ?? '{ "name": "value" }'}`);
+      put(x.key, v);
+    } else if (x.input === "template") put(x.key, readTemplate(text, x.label));
+    else put(x.key, text);
+  }
+  const otherText = $("[data-other]", f).value.trim();
+  let other = {};
+  if (otherText) {
+    try { other = JSON.parse(otherText); } catch { other = null; }
+    if (other === null || typeof other !== "object" || Array.isArray(other)) throw new Error('Other settings: that isn’t JSON. It is written like { "label": "Work docs" }');
+  }
+  if (Object.hasOwn(other, "type")) throw new Error("Other settings: what kind of destination it is can’t be changed. Add a new one of the other kind, then remove this one.");
+  const boxed = Object.keys(other).filter((k) => st.shown.some((x) => x.key === k));
+  if (boxed.length) throw new Error(`Other settings: ${andList(boxed)} ${boxed.length > 1 ? "have boxes of their own" : "has a box of its own"} above.`);
+  for (const [k, v] of Object.entries(other)) put(k, v);
+  for (const k of Object.keys(was)) if (k !== "type" && !st.shown.some((x) => x.key === k) && !Object.hasOwn(other, k)) unset.push(k);
+  return { set, unset };
+}
+
+$("#destForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget, st = destEditing, msg = $(".actions .msg", f);
+  if (!st || busy.has("destform")) return;
+  const ticked = () => $$("[data-route]", f).filter((el) => el.checked).map((el) => el.dataset.route);
+  let spec;
+  try {
+    if (st.mode === "add") {
+      const name = f.elements.name.value.trim(), values = {};
+      if (dests().some((d) => d.name.toLowerCase() === name.toLowerCase())) throw new Error(`${name} is already a destination. Give this one another name.`);
+      for (const x of st.preset.fields) {
+        const v = $(`[data-v="${CSS.escape(x.key)}"]`, f).value.trim();
+        if (v !== "") values[x.key] = v;
+      }
+      spec = { name, preset: st.preset.id, values, routes: st.preset.alerts ? [] : ticked() };
+      if (st.preset.alerts) spec.alerts = $("[data-alerts]", f).checked;
+    } else {
+      const { set, unset } = readDestEdit(f, st);
+      spec = { name: st.name };
+      if (Object.keys(set).length) spec.set = set;
+      if (unset.length) spec.unset = unset;
+      // Left as they were, the routes aren't mentioned: naming them writes every route down in the config.
+      if (!same(ticked().sort(), [...st.routes].sort())) spec.routes = ticked();
+      const alerts = $("[data-alerts]", f);
+      if (alerts && alerts.checked !== st.alerts) spec.alerts = alerts.checked;
+      const secrets = Object.fromEntries($$("[data-secret]", f).map((el) => [el.dataset.secret, el.value.trim()]).filter(([, v]) => v !== ""));
+      if (Object.keys(secrets).length) spec.secrets = secrets;
+      if (Object.keys(spec).length === 1) return say(msg, "Nothing to save: it is as it was.");
+    }
+  } catch (err) { return say(msg, err.message, "err"); }
+
+  busy.add("destform"); say(msg, "Saving…");
+  try {
+    const res = await ownerRequest("upsert_destination", { spec, apply: true });
+    closeDestForm();
+    destTests.delete(spec.name);
+    say($("#destMsg"), saidOf(res), "ok");
+    await afterSetupChange();
+  } catch (err) {
+    if (err.status === 401) lockOwner(true);
+    say(msg, err.message, "err");
+  }
+  busy.delete("destform");
+});
+
 // ---- start
+/** What a destination can be, the presets to start one from, and where the documentation is. The same for everyone. */
+let catalogLoad = null;
+function loadCatalog() {
+  catalogLoad ??= api("GET", "/api/catalog").then((data) => { catalogData = data; applyDocs(); if (last) renderLive(); }, () => { catalogLoad = null; });
+}
+
 async function boot() {
   try { config = await api("GET", "/api/config"); }
   catch (err) { offline = true; refusal = refusalOf(err); renderLive(); setTimeout(boot, 3000); return; }
   await refresh();
   renderConfig();
   navigate();
+  loadCatalog();
   setInterval(() => {
     if (document.hidden) return;
     refresh();
+    if (!catalogData) loadCatalog();
     // While the page says the file was edited by hand, it keeps asking, so that goes once the router has read the file.
-    if (config?.fileChanged && (view === "rules" || view === "settings")) rereadConfig();
+    if (config?.fileChanged && ["routes", "destinations", "settings"].includes(view)) rereadConfig();
   }, 3000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); rereadConfig(); } });
 }
+
+// A pass from `bee-router open` comes in the address. It is taken out of it before anything else,
+// so that it is in no history, no bookmark and no copied link, and traded for a key at once.
+const pass = location.hash.match(/^#unlock=([\w.-]{20,400})$/)?.[1] ?? null;
+if (pass) history.replaceState(null, "", location.pathname + location.search);
+renderOwner();
 navigate();
 boot();
+if (pass) redeemPass(pass);
 </script>
 </body>
 </html>

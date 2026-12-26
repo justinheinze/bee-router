@@ -148,7 +148,29 @@ address stays the same.
 
 ## 3. The router
 
-In `.env`:
+The quick way is the **Google Docs** preset. It writes the destination shown below and asks for
+the two values. In the console, open **Destinations**, select **Add a destination**, pick **Google
+Docs**, paste the web app URL and the token, and tick the routes that should send to it. Or in a
+terminal:
+
+```sh
+bee-router destination add drive --preset google-docs
+bee-router destination set drive --route Work
+```
+
+The first command asks for the web app address and the token, and shows neither as you type. They
+are kept in `.env` as `DRIVE_WEBAPP_URL` and `DRIVE_TOKEN`. The second says which route sends to
+it: use a route of yours.
+
+Started from the `work-and-personal` example? Then `drive` is already there and only its two
+values are missing. Fill them in under **Destinations** in the console, or:
+
+```sh
+bee-router secret set DRIVE_WEBAPP_URL
+bee-router secret set DRIVE_TOKEN
+```
+
+By hand, it is this. In `.env`:
 
 ```
 DRIVE_WEBAPP_URL=https://script.google.com/macros/s/.../exec

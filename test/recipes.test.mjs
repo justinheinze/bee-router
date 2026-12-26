@@ -15,7 +15,7 @@ import { decide } from "../src/rules.mjs";
 import { createClassifier } from "../src/classify.mjs";
 import { signatureHeaders } from "../src/sign.mjs";
 import { ROOT, tmp, readFileSync, writeFileSync, rmSync, join } from "../test-support/helpers.mjs";
-import { DOCS, blocks, prose, anchors, parseExample } from "../test-support/docs.mjs";
+import { DOCS, blocks, prose, anchors, parseExample, read } from "../test-support/docs.mjs";
 
 const sampleConversation = () => JSON.parse(readFileSync(join(ROOT, "samples", "conversation.json"), "utf8")).conversation;
 const exampleConfig = (name) => JSON.parse(readFileSync(join(ROOT, "examples", `${name}.json`), "utf8"));
@@ -120,6 +120,29 @@ async function driveRequest(token, { resend = false } = {}) {
 test("google-drive.md: the destination in the recipe is the one in the example config", () => {
   const shown = blocks(join("recipes", "google-drive.md")).filter((b) => b.lang === "json").map((b) => parseExample(b.code)).find((v) => v.drive);
   assert.deepEqual(shown.drive, exampleConfig("work-and-personal").destinations.drive);
+});
+
+test("a preset writes the destination its recipe shows, and the recipe says how to add it and how to set what it needs", async () => {
+  const { upsertDestination } = await import("../src/setup.mjs");
+  const raw = { destinations: { notes: { type: "file", dir: "notes" } } };
+  // [the recipe, the destination's name there, the preset, its answers, the private values it then asks for]
+  for (const [recipe, name, preset, values, needs] of [
+    ["google-drive.md", "drive", "google-docs", {}, ["DRIVE_WEBAPP_URL", "DRIVE_TOKEN"]],
+    ["hermes.md", "hermes", "hermes", {}, ["HERMES_WEBHOOK_SECRET"]],
+    ["agent.md", "agent", "claude-code", {}, []],
+    ["notes.md", "vault", "notes", { dir: "~/Obsidian/Bee", subfolder: "{{type}}" }, []],
+  ]) {
+    const doc = join("recipes", recipe);
+    const made = upsertDestination(raw, normalize(raw), { name, preset, values });
+    const shown = blocks(doc).filter((b) => b.lang === "json").map((b) => parseExample(b.code)).map((v) => v[name] ?? v.destinations?.[name]).filter(Boolean);
+    assert.ok(shown.some((d) => JSON.stringify(d) === JSON.stringify(made.draft.destinations[name])), `${recipe}: the ${preset} preset writes the ${name} it shows`);
+    assert.deepEqual(made.needs, needs, recipe);
+    const text = read(doc);
+    assert.ok(text.includes(`bee-router destination add ${name} --preset ${preset}`), `${recipe} says how to add ${name}`);
+    for (const need of needs) assert.ok(text.includes(`\`${need}\``), `${recipe} names ${need}`);
+  }
+  // The two values a Google Docs destination waits for are the ones people ask how to set.
+  for (const need of ["DRIVE_WEBAPP_URL", "DRIVE_TOKEN"]) assert.ok(read(join("recipes", "google-drive.md")).includes(`bee-router secret set ${need}`), need);
 });
 
 test("google-drive.md: the script won't run with the token from the instructions, and answers only its own token", () => {

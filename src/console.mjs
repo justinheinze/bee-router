@@ -7,7 +7,9 @@
 //   - The Host header must be the console's own, which stops DNS rebinding.
 //   - A change needs the X-Bee-Console header and a JSON body, which a page on another site can't
 //     send without the browser first asking, and the console never answers that question with yes.
-//   - Full config access requires a key or the explicitly trusted Tailscale Serve identity.
+//   - Full config access requires a key or the explicitly trusted Tailscale Serve identity. A key
+//     comes from the command line on this machine: `bee-router open` hands the page a one-time
+//     pass for one, `bee-router config-key` prints one to paste.
 //   - The page's script runs under a one-time nonce, so text from a conversation can't run as code.
 
 import { createServer } from "node:http";
@@ -16,6 +18,8 @@ import { readFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { catalog } from "./setup.mjs";
+import { reach } from "./editor.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MANIFEST = JSON.stringify({
@@ -57,6 +61,8 @@ async function fromServe(req, { host, login, readTCP = () => readFile("/proc/net
     });
   } catch { return false; }
 }
+
+const OWNER_NEEDED = "Only the owner can do this. Open the console with \"bee-router open\" on the machine Worker Bee runs on, through Tailscale Serve, or paste a key from \"bee-router config-key\".";
 
 /**
  * router: what createRouter() returns.
@@ -111,6 +117,8 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
         if (path === "/manifest.webmanifest") return send(200, MANIFEST, "application/manifest+json");
         if (path === "/api/status") return send(200, router.snapshot());
         if (path === "/api/config") return send(200, router.config());
+        // What a destination can be, and the presets to start one from. The same for everyone: nothing of yours is in it.
+        if (path === "/api/catalog") return send(200, catalog());
         if (path === "/api/bee/locations") return send(200, { clusters: await router.getBeeLocations() });
         const conv = path.match(/^\/api\/conversation\/(\d{1,20})$/);
         if (conv) return send(200, await router.getConversation(conv[1]));
@@ -135,19 +143,33 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
         const input = await readBody(req);
         // Never upgrade a supplied grant, including a review-only MCP token.
         const role = await ownerRole();
-        if (!role) return send(401, { error: "Invalid or expired key. Run bee-router config-key again." });
+        // With no key at all there is none to have ended: say who may, and how to become them.
+        if (!role) return send(401, { error: req.headers["x-worker-bee-key"] === undefined ? OWNER_NEEDED : "That key has ended or isn't one of this router's. Run \"bee-router open\" on the machine it runs on, or paste a new key from \"bee-router config-key\"." });
         return send(200, await router.editor.request(role, input));
       }
       const body = await readBody(req);
 
+      // What a command or an agent's bridge asks first. The answer shows them that they have reached
+      // the router whose lock they read, before they send it a key or a private value.
+      if (req.method === "POST" && path === "/api/hello") {
+        const proof = router.editor.prove(body.nonce);
+        return proof ? send(200, { proof }) : send(400, { error: "Bad request" });
+      }
       if (req.method === "PUT" && path === "/api/config") return send(200, router.updateConfig(body));
       if (req.method !== "POST") return send(404, { error: "Not found" });
+      // A pass from `bee-router open`, traded once for an owner's key.
+      if (path === "/api/unlock") {
+        const granted = router.editor.redeem(body.ticket);
+        return granted ? send(200, granted) : send(401, { error: "That pass has ended or was already used. Run \"bee-router open\" again." });
+      }
+      // Where something would go, from the rules alone. Nothing is sent and no model is asked.
+      if (path === "/api/try") return send(200, await router.tryRoute(body));
       if (path === "/api/delete/preview") {
-        if ((await ownerRole()) !== "owner") return send(401, { error: "Owner access required. Sign in through Tailscale Serve or unlock with bee-router config-key." });
+        if ((await ownerRole()) !== "owner") return send(401, { error: OWNER_NEEDED });
         return send(200, router.planDelete(String(body.key ?? "")));
       }
       if (path === "/api/delete") {
-        if ((await ownerRole()) !== "owner") return send(401, { error: "Owner access required. Sign in through Tailscale Serve or unlock with bee-router config-key." });
+        if ((await ownerRole()) !== "owner") return send(401, { error: OWNER_NEEDED });
         return send(200, await router.deleteItem(String(body.key ?? ""), {
           fromBee: Boolean(body.fromBee),
           only: body.only ? String(body.only) : null,
@@ -189,7 +211,11 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
     server.listen(port, host, () => {
       const actual = server.address()?.port ?? port;
       allow(actual);
-      router.consoleReady(host, actual);
+      // The lock says where the console really listens, by number: the commands and the page that
+      // `bee-router open` writes go there, and never by a name that could lead somewhere else.
+      const bound = server.address()?.address ?? host;
+      allowed.add(`${reach(bound)}:${actual}`.toLowerCase());
+      router.consoleReady(bound, actual);
       router.log(`console at http://${host === "127.0.0.1" ? "localhost" : host}:${actual}`);
       resolve(actual);
     });

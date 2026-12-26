@@ -13,11 +13,13 @@ const groups = {
   'Getting started': [
     ['index', 'Your first delivery', 'Start'],
     ['how-it-works', 'How it works', 'How it works'],
+    ['setup', 'Three ways to set it up', 'Three ways to set it up'],
     ['examples', 'Starter configurations', 'Starter configurations'],
     ['privacy', 'Privacy', 'Before you point it at something'],
   ],
   'Using Worker Bee': [
     ['console', 'Console', 'The console'],
+    ['agents', 'AI agents (MCP)', 'Set it up with an AI agent'],
     ['config', 'Configuration', 'The config'],
     ['destinations', 'Destinations', 'Destinations'],
     ['routing', 'Routes and rules', 'Routes'],
@@ -31,6 +33,7 @@ const groups = {
   ],
   'Reference': [
     ['commands', 'CLI commands', 'Commands'],
+    ['http-api', 'HTTP API', 'HTTP API'],
     ['payload', 'Payload and templates', 'The payload'],
     ['storage', 'File locations', 'Where things are kept'],
     ['development', 'Development', 'Development'],

@@ -48,7 +48,7 @@ test("a destination whose ${SETTING} isn't set is not ready, and says which one"
     const d = { name: "docs", type: "webhook", url: "${DOCS_URL}", headers: { Authorization: "Bearer ${DOCS_TOKEN}" } };
     const notYet = readiness(d, ctxFor(dir));
     assert.equal(notYet.ready, false);
-    assert.match(notYet.detail, /^DOCS_URL isn't set \(add DOCS_URL=… to the \.env file beside your config, or to the environment\)$/);
+    assert.match(notYet.detail, /^DOCS_URL isn't set \(give it with "bee-router secret set DOCS_URL", or under Destinations in the console\)$/);
     assert.throws(() => requireSettings(d, ctxFor(dir)), MissingSetting);
     const ctx = ctxFor(dir, { vars: { DOCS_URL: "https://docs.example.com/hook" } });
     assert.deepEqual(readiness(d, ctx), { ready: true, detail: "set up" });

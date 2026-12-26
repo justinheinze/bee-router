@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { statSync, readdirSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
 import { startConsole } from "../src/console.mjs";
-import { accessFor } from "../src/editor.mjs";
+import { accessFor, ticketFor } from "../src/editor.mjs";
 import { McpClient } from "../src/destinations/mcp.mjs";
-import { BIN, project, sampleRaw, join, writeFileSync } from "../test-support/helpers.mjs";
+import { BIN, T0, conv, project, receiver, sampleRaw, until, join, writeFileSync } from "../test-support/helpers.mjs";
 
 async function setup(t) {
   const config = sampleRaw();
@@ -115,7 +116,8 @@ test("stdio MCP defaults to review, withholds addresses, secrets and commands, a
   const { request, p, client, loaded, router } = await setup(t);
   const agent = await client();
   const agentTools = await agent.tools();
-  assert.equal(agentTools.length, 7);
+  assert.equal(agentTools.length, 10);
+  assert.ok(!agentTools.some(x => x.name === "worker_bee_test_destination"));
   assert.ok(!agentTools.some(x => x.name === "worker_bee_apply_config"));
   const view = await agent.call("worker_bee_get_config", {});
   assert.equal(view.canApply, false);
@@ -150,7 +152,7 @@ test("trusted stdio can only commit a current writable proposal, preserving unch
   const preview = edits => agent.call("worker_bee_preview_config", { base, edits });
   const apply = id => agent.call("worker_bee_apply_config", { base, id });
   const writeTools = await agent.tools();
-  assert.equal(writeTools.length, 8);
+  assert.equal(writeTools.length, 12);
   assert.ok(writeTools.some(x => x.name === "worker_bee_apply_config"));
   for (const path of [["__proto__", "x"], ["rules", "tags", "0"], ["unknown"], ["constructor"]]) {
     await assert.rejects(preview([{ path, value: 1 }]));
@@ -268,4 +270,343 @@ test("high-level MCP tools create, test, update, and delete routes cleanly from 
   assert.equal(afterDel.destinations.ideas, undefined);
   assert.deepEqual(afterDel.rules.tags, []);
   assert.deepEqual(afterDel.rules.schedules, []);
+});
+
+// ---------------------------------------------------------------- setting up by name: what the page's forms and the command line send
+
+/** A running router with its console, and the owner's way in. */
+async function live(t, config, { env = {}, world = {}, options = {} } = {}) {
+  const p = project({ config, env, world });
+  const loaded = p.load();
+  const router = createRouter(loaded, { echo: false, ...options });
+  router.lock();
+  router.init();
+  const server = startConsole(router, { port: 0 });
+  const url = `http://127.0.0.1:${await server.ready}`;
+  const closing = [];
+  t.after(async () => {
+    for (const close of closing) await close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await router.stop();
+    p.cleanup();
+  });
+  const owner = accessFor(loaded, "owner").token;
+  async function post(path, body, { expected = 200, key = owner, headers = {} } = {}) {
+    const response = await fetch(url + path, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Bee-Console": "1", ...(key ? { "X-Worker-Bee-Key": key } : {}), ...headers },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, expected, result.error);
+    return result;
+  }
+  const editor = (body, o) => post("/api/editor", body, o);
+  return { p, loaded, router, url, owner, post, editor, closing };
+}
+
+test("the owner adds a destination from a preset: its address is kept beside the config, never in it, and a test proves it", async t => {
+  const hook = await receiver();
+  const s = await live(t, { destinations: { notes: { type: "file", dir: "notes" } } });
+  s.closing.push(hook.close);
+  const address = `${hook.url}/in/private-path-123`;
+  const spec = { name: "hook", preset: "webhook", routes: ["Everything"], values: { url: address } };
+
+  // Looked at first: what it would do, in sentences, and nothing is written.
+  const looked = await s.editor({ action: "upsert_destination", spec });
+  assert.equal(looked.saved, false);
+  assert.deepEqual(looked.summary, ["Adds the destination hook: a web address (webhook).", "Everything will send its conversations to notes and hook."]);
+  assert.deepEqual([looked.secrets, looked.needs], [["HOOK_URL"], []]);
+  assert.deepEqual(s.p.json("bee-router.json"), s.loaded.raw);
+  assert.equal(s.p.read(".env"), "\n");
+
+  const saved = await s.editor({ action: "upsert_destination", spec, apply: true });
+  assert.equal(saved.saved, true);
+  assert.deepEqual(saved.needs, []);
+  const disk = s.p.json("bee-router.json");
+  assert.deepEqual(disk.destinations.hook, { type: "webhook", url: "${HOOK_URL}" });
+  assert.deepEqual(disk.routes, { Everything: { to: ["notes", "hook"] } });
+  assert.equal(s.p.read(".env"), `\nHOOK_URL=${address}\n`);
+  assert.deepEqual(s.p.json("data/config.previous.json"), s.loaded.raw);
+  if (process.platform !== "win32") assert.equal(statSync(join(s.p.dir, ".env")).mode & 0o777, 0o600);
+  // In use at once, without a restart, and its value is nowhere a page or an agent can read.
+  assert.equal(s.router.snapshot().status.destinations.find(d => d.name === "hook").ready, true);
+  const read = await s.editor({ action: "read" });
+  assert.deepEqual(read.settings, [{ name: "HOOK_URL", set: true, where: "file", usedBy: ["hook"] }]);
+  assert.equal(read.path, s.p.configPath);
+  const agentView = await s.editor({ action: "read" }, { key: accessFor(s.loaded, "agent").token });
+  for (const text of [JSON.stringify(saved), JSON.stringify(read), JSON.stringify(agentView), await (await fetch(s.url + "/api/status")).text()]) {
+    assert.ok(!text.includes("private-path-123"));
+  }
+
+  // A test goes out for real: the made-up conversation that ships with the tool, once.
+  const tested = await s.editor({ action: "test_destination", name: "hook" });
+  assert.deepEqual([tested.destination, tested.delivered, tested.sent.type], ["hook", true, "conversation"]);
+  assert.match(tested.sent.title, /^Booth chat with Northwind Logistics/);
+  assert.equal(hook.requests.length, 1);
+  assert.equal(hook.requests[0].url, "/in/private-path-123");
+  assert.match(hook.requests[0].json.title, /^Booth chat with Northwind Logistics/);
+  assert.equal(hook.requests[0].json.route, "Everything");
+  // It isn't one of your conversations: the feed is left alone, and the delivery log says it was by hand.
+  assert.deepEqual(s.router.snapshot().activity, []);
+  assert.match(s.p.read("data/deliveries.jsonl"), /"destination":"hook","status":"delivered".*"byHand":true/);
+  // A todo isn't something its route takes, and a destination that isn't there can't be tested.
+  assert.match((await s.editor({ action: "test_destination", name: "hook", type: "todo" }, { expected: 400 })).error, /hook doesn't get todos/);
+  assert.match((await s.editor({ action: "test_destination", name: "nope" }, { expected: 400 })).error, /nope isn't one of your destinations \(notes, hook\)/);
+
+  // Changing it, and taking it away again.
+  const changed = await s.editor({ action: "upsert_destination", spec: { name: "hook", set: { transcript: false }, routes: ["Everything"] }, apply: true, base: saved.version });
+  assert.deepEqual(changed.summary, ["Changes the destination hook: transcript."]);
+  await s.editor({ action: "upsert_destination", spec: { name: "hook", set: { timeoutSeconds: 5 } }, apply: true, base: saved.version }, { expected: 409 });   // made to a version that is gone
+  assert.match((await s.editor({ action: "delete_destination", spec: { name: "hook" }, apply: true }, { expected: 400 })).error, /hook is used by Everything/);
+  const gone = await s.editor({ action: "delete_destination", spec: { name: "hook", detach: true }, apply: true });
+  assert.deepEqual(gone.summary, ["Removes the destination hook.", "Everything will send its conversations to notes."]);
+  assert.deepEqual(Object.keys(s.p.json("bee-router.json").destinations), ["notes"]);
+  assert.match((await s.editor({ action: "upsert_destination", spec: { name: "notes", set: {} }, apply: true }, { expected: 400 })).error, /No settings would change/);
+});
+
+test("a private value is set for what a destination asks for and for nothing else, is never read back, and what waited for it is delivered", async t => {
+  const hook = await receiver();
+  const s = await live(t, { destinations: { hook: { type: "webhook", url: "${HOOK_URL}", headers: { Authorization: "Bearer ${HOOK_TOKEN}" } } } },
+    { world: { conversations: [conv()] }, options: { backfill: true, now: () => T0 + 3_600_000 } });
+  s.closing.push(hook.close);
+  await s.router.once();
+  assert.deepEqual(s.router.snapshot().waiting.map(w => [w.destination, w.ready]), [["hook", false]]);
+  assert.deepEqual((await s.editor({ action: "settings" })).settings, [
+    { name: "HOOK_URL", set: false, where: null, usedBy: ["hook"] },
+    { name: "HOOK_TOKEN", set: false, where: null, usedBy: ["hook"] },
+  ]);
+
+  // Only a name a destination uses, and never one of Worker Bee's own.
+  for (const name of ["OTHER", "PATH", "BEE_ROUTER_TAILSCALE_LOGIN"]) {
+    assert.match((await s.editor({ action: "set_secret", name, value: "x" }, { expected: 400 })).error, /No destination uses/);
+  }
+  assert.match((await s.editor({ action: "set_secret" }, { expected: 400 })).error, /Name the value to set/);
+  assert.match((await s.editor({ action: "set_secret", values: { HOOK_URL: hook.url, HOOK_TOKEN: "two\nlines" } }, { expected: 400 })).error, /one line/);
+  assert.equal(s.p.read(".env"), "\n");
+  // An agent, even one that may save changes, is never the one to set or list them.
+  for (const role of ["agent", "writer"]) {
+    const key = accessFor(s.loaded, role).token;
+    for (const body of [{ action: "set_secret", name: "HOOK_URL", value: hook.url }, { action: "settings" }]) {
+      assert.match((await s.editor(body, { expected: 400, key })).error, /Private values are the owner's to set/);
+    }
+  }
+  assert.match((await s.editor({ action: "test_destination", name: "hook" }, { expected: 400, key: accessFor(s.loaded, "agent").token })).error, /the owner's to send/);
+  assert.equal(hook.requests.length, 0);
+
+  const set = await s.editor({ action: "set_secret", values: { HOOK_URL: hook.url, HOOK_TOKEN: "made-up-token-123" } });
+  assert.deepEqual(set.names, ["HOOK_URL", "HOOK_TOKEN"]);
+  assert.deepEqual(set.settings.map(x => [x.name, x.set, x.where]), [["HOOK_URL", true, "file"], ["HOOK_TOKEN", true, "file"]]);
+  assert.ok(!JSON.stringify(set).includes("made-up-token-123"));
+  // The conversation that was waiting goes out, with the value where the config asked for it.
+  await until(() => hook.requests.length === 1, { what: "the waiting conversation to be delivered" });
+  assert.equal(hook.requests[0].headers.authorization, "Bearer made-up-token-123");
+  await until(() => s.router.snapshot().waiting.length === 0);
+  // Replaced, not added a second time.
+  await s.editor({ action: "set_secret", name: "HOOK_TOKEN", value: "another made-up token" });
+  assert.equal(s.p.read(".env"), `\nHOOK_URL=${hook.url}\nHOOK_TOKEN='another made-up token'\n`);
+  for (const text of [await (await fetch(s.url + "/api/status")).text(), JSON.stringify(await s.editor({ action: "read" })), s.router.LOG.join("\n")]) {
+    assert.ok(!text.includes("made-up-token") && !text.includes("another made-up"));
+  }
+  assert.match(s.router.LOG.join("\n"), /private values saved: HOOK_URL, HOOK_TOKEN/);
+});
+
+test("a pass from `bee-router open` unlocks the console once, for a short while, and is nothing else", async t => {
+  const s = await live(t, sampleRaw());
+  const unlock = (ticket, o) => s.post("/api/unlock", { ticket }, { key: null, ...o });
+  const { ticket } = ticketFor(s.loaded);
+  assert.match(ticket, /^ticket\.\d+\.[\w-]+\.[\w-]+$/);
+  // It is not a key: it opens nothing by itself.
+  await s.editor({ action: "read" }, { expected: 401, key: ticket });
+  await s.post("/api/unlock", { ticket }, { expected: 403, key: null, headers: { "X-Bee-Console": "0" } });
+  await s.post("/api/unlock", { ticket }, { expected: 403, key: null, headers: { Origin: "https://other.example" } });
+
+  const granted = await unlock(ticket);
+  assert.ok(granted.until > Date.now() + 29 * 60_000 && granted.until <= Date.now() + 30 * 60_000);
+  assert.deepEqual((await s.editor({ action: "read" }, { key: granted.key })).config, s.loaded.raw);
+  // Used: whoever finds it afterwards has nothing.
+  assert.match((await unlock(ticket, { expected: 401 })).error, /already used/);
+
+  const key = s.p.json("data/router.lock").editor.key;
+  const forge = (until, nonce = "abc") => { const g = `ticket.${until}.${nonce}`; return `${g}.${createHmac("sha256", key).update(g).digest("base64url")}`; };
+  await unlock(forge(Date.now() + 30_000));                              // what the command line makes
+  await unlock(forge(Date.now() - 1), { expected: 401 });                // ended
+  await unlock(forge(Date.now() + 3_600_000), { expected: 401 });        // longer than a pass ever lasts
+  for (const bad of ["", "ticket", s.owner, s.owner.replace("owner.", "ticket."), `${ticket}x`, `${forge(Date.now() + 30_000, "n2")}.extra`, null, { a: 1 }]) {
+    await unlock(bad, { expected: 401 });
+  }
+  // A key is good for owner actions; a pass never is, even one that hasn't been used.
+  await s.post("/api/delete/preview", { key: "conversation-1" }, { expected: 401, key: forge(Date.now() + 30_000, "n3") });
+});
+
+test("the catalog and trying a sentence are open to the page, and change nothing", async t => {
+  const s = await live(t, sampleRaw());
+  const catalog = await (await fetch(s.url + "/api/catalog")).json();
+  assert.deepEqual(catalog.presets.map(x => x.id), ["notes", "google-docs", "webhook", "claude-code", "hermes", "mcp-tool", "program", "phone", "chat"]);
+  assert.ok(catalog.presets.every(x => x.title && x.blurb && x.fields.length));
+  assert.equal(catalog.presets[1].guide, "https://workerbee.marluni.com/recipe-google-drive.html");
+  assert.deepEqual(catalog.itemTypes.map(x => x.type), ["conversation", "todo", "journal", "daily", "fact"]);
+
+  const tried = await s.post("/api/try", { text: "bee prospect met Dana at the booth" }, { key: null });
+  assert.equal(tried.sentence, "Goes to Work as Prospect / Lead, because you said “bee prospect”. It is delivered to docs.");
+  await s.post("/api/try", { text: "x" }, { expected: 403, key: null, headers: { "X-Bee-Console": "0" } });
+  assert.match((await s.post("/api/try", { place: "Nowhere" }, { expected: 400, key: null })).error, /isn't one of your saved places/);
+  // The status carries the same picture the page draws its Routes from.
+  const { map } = await (await fetch(s.url + "/api/status")).json();
+  assert.deepEqual(map.routes.map(r => [r.name, r.to.map(d => [d.destination, d.ready])]), [["Work", [["docs", true]]], ["Personal", [["agent", true]]]]);
+  assert.equal(map.fallback, "Personal");
+  assert.deepEqual(s.p.json("bee-router.json"), s.loaded.raw);
+});
+
+test("an agent sets up a destination and its route in steps that make one proposal, and never touches a private value", async t => {
+  const { request, p, client, loaded, router } = await setup(t);
+  const agent = await client();
+  const init = await agent.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+  assert.match(init.result.instructions, /worker_bee_destination_presets/);
+  assert.match(init.result.instructions, /Never ask for, repeat or pass a password/);
+  assert.deepEqual((await agent.tools()).map(x => x.name).sort(), [
+    "worker_bee_delete_destination", "worker_bee_delete_route", "worker_bee_destination_presets", "worker_bee_get_config", "worker_bee_preview_config",
+    "worker_bee_schema", "worker_bee_status", "worker_bee_test_route", "worker_bee_upsert_destination", "worker_bee_upsert_route",
+  ]);
+
+  const { version: base, map } = await agent.call("worker_bee_get_config", {});
+  assert.deepEqual(map.routes.map(r => r.name), ["Work", "Personal"]);
+  assert.ok(map.routes[0].when.some(w => w.text === "you say “bee work” or “bee for work”"));
+  const presets = await agent.call("worker_bee_destination_presets", {});
+  assert.ok(presets.presets.find(x => x.id === "google-docs").fields.every(f => f.private === true));
+
+  // A private value isn't the agent's to pass, by any door.
+  await assert.rejects(agent.call("worker_bee_upsert_destination", { base, name: "drive", preset: "google-docs", values: { url: "https://script.example.com/x", token: "t" } }), /private value/);
+  await assert.rejects(agent.call("worker_bee_upsert_destination", { base, name: "drive", preset: "google-docs", secrets: { DRIVE_TOKEN: "t" } }), /secrets: isn't a setting here/);
+  await assert.rejects(agent.call("worker_bee_test_destination", { name: "docs" }), /Unknown or disabled tool/);
+  assert.equal(router.snapshot().pendingConfig, false);
+
+  const first = await agent.call("worker_bee_upsert_destination", { base, name: "drive", preset: "google-docs", values: {} });
+  assert.equal(first.saved, false);
+  assert.deepEqual(first.needs, ["DRIVE_WEBAPP_URL", "DRIVE_TOKEN"]);
+  assert.match(first.next, /review and save it in the console: Settings → Advanced\. It also needs DRIVE_WEBAPP_URL, DRIVE_TOKEN: the owner sets them in the console under Destinations.*Never ask for the values/);
+  // The next step is added to the first, so the route can use what was just staged.
+  const second = await agent.call("worker_bee_upsert_route", { base, name: "Ideas", description: "Things I think of.", destination: "drive", tags: ["bee idea"] });
+  assert.notEqual(second.id, first.id);
+  assert.deepEqual(second.summary, [
+    "Adds the destination drive: a web address (webhook).",
+    "Adds the route Ideas: its conversations go to drive.",
+    "Saying “bee idea” sends a conversation to Ideas.",
+  ]);
+  const tried = await agent.call("worker_bee_test_route", { transcript: "bee idea a door that opens both ways" });
+  assert.deepEqual([tried.tested, tried.route, tried.destinations], ["proposal", "Ideas", ["drive"]]);
+  await assert.rejects(agent.call("worker_bee_delete_destination", { base, name: "agent" }), /agent is used by Personal/);
+  await assert.rejects(agent.call("worker_bee_delete_destination", { base, name: "agent", detach: true }), /Personal sends only to agent/);
+  assert.deepEqual(p.json("bee-router.json"), loaded.raw);
+  for (const hidden of ["private-setting-123", "docs.example.com", "Bearer", "fake-bee", "world.json"]) assert.ok(!JSON.stringify([first, second, tried]).includes(hidden));
+  // The catalog is the same for everyone: nothing of this config is in it.
+  for (const hidden of ["private-setting-123", "docs.example.com", "fake-bee", "world.json", "DOCS_TOKEN"]) assert.ok(!JSON.stringify(presets).includes(hidden));
+
+  // The owner reads the same sentences and saves the whole of it.
+  const reviewed = await request({ action: "review", id: second.id, base });
+  assert.deepEqual(reviewed.summary, second.summary);
+  assert.deepEqual(reviewed.needs, ["DRIVE_WEBAPP_URL", "DRIVE_TOKEN"]);
+  await request({ action: "apply", base, id: second.id, proof: reviewed.proof, config: reviewed.config });
+  const disk = p.json("bee-router.json");
+  assert.equal(disk.destinations.drive.url, "${DRIVE_WEBAPP_URL}");
+  assert.deepEqual(disk.routes.Ideas, { to: "drive", description: "Things I think of." });
+  assert.equal(router.snapshot().routes.find(r => r.name === "Ideas").ready, false);
+
+  // replace starts over: what was staged before is gone from the proposal.
+  const next = await agent.call("worker_bee_get_config", {});
+  await agent.call("worker_bee_upsert_route", { base: next.version, name: "Ideas", tags: ["save idea"] });
+  const fresh = await agent.call("worker_bee_upsert_route", { base: next.version, replace: true, name: "Ideas", renameTo: "Thoughts" });
+  assert.deepEqual(fresh.summary, ["Renames the route Ideas to Thoughts."]);
+  // What is staged next builds on the rename. It is still one, from the name the route has now.
+  const wider = await agent.call("worker_bee_upsert_route", { base: next.version, name: "Thoughts", on: ["conversation", "todo"] });
+  assert.deepEqual(wider.summary, ["Renames the route Ideas to Thoughts.", "Thoughts will send its conversations and todos to drive."]);
+  const again = await agent.call("worker_bee_upsert_route", { base: next.version, name: "Thoughts", renameTo: "Sparks" });
+  assert.deepEqual(again.summary, ["Renames the route Ideas to Sparks.", "Sparks will send its conversations and todos to drive."]);
+  assert.deepEqual((await request({ action: "review", id: again.id, base: next.version })).summary, again.summary);
+});
+
+test("an agent that may save can also send a test, which writes for real", async t => {
+  const p = project({ config: { destinations: { notes: { type: "file", dir: "notes" } } } });
+  const loaded = p.load();
+  const router = createRouter(loaded, { echo: false });
+  router.lock();
+  router.init();
+  const server = startConsole(router, { port: 0 });
+  await server.ready;
+  const agent = new McpClient(process.execPath, [BIN, "mcp", "--config", p.configPath, "--allow-write"]);
+  await agent.open(5000);
+  t.after(async () => {
+    await agent.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await router.stop();
+    p.cleanup();
+  });
+  assert.ok((await agent.tools()).some(x => x.name === "worker_bee_test_destination"));
+  const sent = await agent.call("worker_bee_test_destination", { name: "notes" });
+  assert.equal(sent.delivered, true);
+  assert.equal(sent.sent.label, "conversation");
+  const files = readdirSync(join(p.dir, "notes"));
+  assert.equal(files.length, 1);
+  assert.match(p.read("notes", files[0]), /Northwind Logistics/);
+  await assert.rejects(agent.call("worker_bee_test_destination", { name: "notes", type: "email" }), /isn't one of conversation, todo/);
+
+  // Staged with a next step that fits an agent that may save.
+  const { version: base } = await agent.call("worker_bee_get_config", {});
+  const staged = await agent.call("worker_bee_upsert_destination", { base, name: "more", preset: "notes", values: { dir: "more" }, routes: ["Everything"] });
+  assert.match(staged.next, /when they agree, call worker_bee_apply_config with this id\.$/);
+  assert.equal((await agent.call("worker_bee_apply_config", { base, id: staged.id })).saved, true);
+  assert.deepEqual(p.json("bee-router.json").routes, { Everything: { to: ["notes", "more"] } });
+});
+
+test("an agent that may save builds only on what it staged itself, never on what a review-only agent left for the owner", async t => {
+  const p = project({ config: { destinations: { notes: { type: "file", dir: "notes" } } } });
+  const router = createRouter(p.load(), { echo: false });
+  router.lock();
+  router.init();
+  const server = startConsole(router, { port: 0 });
+  await server.ready;
+  const reader = new McpClient(process.execPath, [BIN, "mcp", "--config", p.configPath]);
+  const writer = new McpClient(process.execPath, [BIN, "mcp", "--config", p.configPath, "--allow-write"]);
+  await reader.open(5000);
+  await writer.open(5000);
+  t.after(async () => {
+    await reader.close();
+    await writer.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await router.stop();
+    p.cleanup();
+  });
+  const { version: base } = await writer.call("worker_bee_get_config", {});
+  const add = (who, name) => who.call("worker_bee_upsert_destination", { base, name, preset: "notes", values: { dir: name }, routes: ["Everything"] });
+
+  // The review-only agent stages something. It waits for the owner, and for nobody else.
+  const theirs = await add(reader, "theirs");
+  assert.ok(theirs.changes.some(c => c.join(".") === "destinations.theirs"));
+  // The agent that may save starts from the config as it is, not from that.
+  const mine = await add(writer, "mine");
+  assert.ok(mine.changes.some(c => c.join(".") === "destinations.mine"));
+  assert.ok(!mine.changes.some(c => c.includes("theirs")), "what the other agent staged is not in this one's proposal");
+  assert.ok(!JSON.stringify(mine.summary).includes("theirs"));
+  // Its own next step is added to its own first one, as before.
+  const more = await writer.call("worker_bee_upsert_route", { base, name: "Ideas", destination: "mine", tags: ["bee ideas"] });
+  assert.deepEqual(more.summary, [
+    "Adds the destination mine: files in a folder.", "Everything will send its conversations to notes and mine.",
+    "Adds the route Ideas: its conversations go to mine.", "Saying “bee ideas” sends a conversation to Ideas.",
+  ]);
+  await assert.rejects(writer.call("worker_bee_apply_config", { base, id: theirs.id }), /expired or was replaced/);
+  assert.equal((await writer.call("worker_bee_apply_config", { base, id: more.id })).saved, true);
+  const saved = p.json("bee-router.json");
+  assert.deepEqual(Object.keys(saved.destinations), ["notes", "mine"]);
+  assert.deepEqual([saved.routes.Everything.to, saved.routes.Ideas.to], [["notes", "mine"], "mine"]);
+
+  // And the other way round: a review-only agent's step on top of one that could have been saved can't be.
+  const { version: now } = await writer.call("worker_bee_get_config", {});
+  const kept = await writer.call("worker_bee_upsert_destination", { base: now, name: "kept", preset: "notes", values: { dir: "kept" } });
+  const after = await reader.call("worker_bee_upsert_destination", { base: now, name: "later", preset: "notes", values: { dir: "later" } });
+  assert.ok(!after.changes.some(c => c.includes("kept")));
+  await assert.rejects(writer.call("worker_bee_apply_config", { base: now, id: kept.id }), /expired or was replaced/);
+  await assert.rejects(writer.call("worker_bee_apply_config", { base: now, id: after.id }), /expired or was replaced/);
+  assert.deepEqual(Object.keys(p.json("bee-router.json").destinations), ["notes", "mine"]);
 });

@@ -29,6 +29,16 @@ That gives you:
   daily/...
 ```
 
+Already running Worker Bee? Add a folder to the setup you have. In the console, open
+**Destinations**, select **Add a destination** and pick **A folder of notes**. Or in a terminal:
+
+```sh
+bee-router destination add vault --preset notes --set dir=~/Obsidian/Bee --set 'subfolder={{type}}' --route Everything
+```
+
+`--route` names the route that sends to the folder. `Everything` is the one a setup has until you
+write routes of your own, and `bee-router routes` lists yours.
+
 ## What a note looks like
 
 ```markdown

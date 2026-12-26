@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { createServer } from "node:http";
+import { createHmac } from "node:crypto";
 import { readdirSync, existsSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
 import { startConsole } from "../src/console.mjs";
@@ -137,6 +138,41 @@ test("the page that ships with the router is one document with a nonce on its st
   assert.ok(!/<script[^>]+src=|<link[^>]+href="https?:/i.test(html), "nothing is loaded from another site");
 });
 
+test("the page has a place for each job, every link in it leads to one, and old addresses still land", () => {
+  const html = readFileSync(join(ROOT, "src", "console.html"), "utf8");
+  // The five tabs, in the order someone meets them.
+  const nav = [...html.match(/<nav class="tabs"[\s\S]*?<\/nav>/)?.[0].matchAll(/href="#([a-z]+)"/g) ?? []].map((m) => m[1]);
+  assert.deepEqual(nav, ["activity", "digest", "routes", "destinations", "settings"]);
+  // What the page itself says its views are.
+  const views = html.match(/const VIEWS = (\{[^;]*\});/)?.[1];
+  assert.ok(views, "the page lists its views");
+  const VIEWS = Function(`return ${views}`)();
+  assert.deepEqual(Object.keys(VIEWS), nav);
+  assert.deepEqual(VIEWS.routes, ["overview", "tags", "schedules", "places"]);
+  assert.deepEqual(VIEWS.settings, ["general", "connect", "advanced", "log"]);
+  const known = (hash) => {
+    const [view, sub] = hash.split("/");
+    return Object.hasOwn(VIEWS, view) && (sub === undefined || (Array.isArray(VIEWS[view]) && VIEWS[view].includes(sub)));
+  };
+  const links = [...html.matchAll(/href="#([a-z/-]+)"/g)].map((m) => m[1]).filter((h) => !h.startsWith("i-"));   // "#i-…" is an icon
+  assert.ok(links.length >= 20, `${links.length} links were followed`);
+  for (const hash of links) assert.ok(known(hash), `the page links to #${hash}, which is one of its views`);
+  // Where things used to be: a bookmark, or a link in an alert sent before, still opens the right place.
+  const moved = html.match(/const MOVED = (\{[^;]*\});/)?.[1];
+  assert.ok(moved, "the page keeps its old addresses");
+  const MOVED = Function(`return ${moved}`)();
+  for (const [from, to] of Object.entries(MOVED)) {
+    assert.ok(!known(from), `#${from} is an old address`);
+    assert.ok(known(to), `#${from} now opens #${to}`);
+  }
+  for (const old of ["rules", "rules/tags", "settings/destinations", "settings/config"]) assert.ok(Object.hasOwn(MOVED, old), `#${old} still lands`);
+  // Each job has its own place, with a way in for someone who isn't the owner yet.
+  for (const id of ["tryForm", "routeCards", "addRoute", "destList", "addDest", "agentSetup", "cliSetup", "httpSetup", "configJSON"]) {
+    assert.ok(html.includes(`id="${id}"`), `the page has #${id}`);
+  }
+  assert.ok((html.match(/data-owner-bar/g) ?? []).length >= 4, "each place that changes the setup says how to unlock it");
+});
+
 test("only the configured Tailscale Serve owner can open the editor without a key", async t => {
   const s = await setup();
   t.after(s.cleanup);
@@ -167,6 +203,9 @@ test("only the configured Tailscale Serve owner can open the editor without a ke
     { "Tailscale-User-Login": "other@example.com" }, { "Tailscale-User-Login": "" },
     { "X-Worker-Bee-Key": "invalid" }, { "X-Worker-Bee-Key": "" },
   ]) assert.equal((await read(port, extra)).status, 401);
+  // The refusal says what fits: with no key there is none to have ended.
+  assert.match((await read(port, { "Tailscale-User-Login": "other@example.com" })).json.error, /^Only the owner can do this\. /);
+  assert.match((await read(port, { "X-Worker-Bee-Key": "invalid" })).json.error, /^That key has ended or isn't one of this router's\. /);
   const agent = accessFor(s.p.load(), "agent").token;
   const view = (await read(port, { "X-Worker-Bee-Key": agent })).json;
   assert.equal(view.canApply, false);
@@ -540,4 +579,34 @@ test("a port that is taken is reported, and the router carries on without the co
     await new Promise((r) => other.close(r));
     await s.cleanup();
   }
+});
+
+test("the console shows a command that it is the router whose lock the command read, and shows nothing else by it", async () => {
+  const s = await setup();
+  try {
+    s.router.lock();
+    const server = startConsole(s.router, { port: 0 });
+    const port = await server.ready;
+    try {
+      const lock = s.p.json("data", "router.lock");
+      // The lock says where it listens by number, so nothing has to find it by name.
+      assert.deepEqual([lock.editor.host, lock.editor.port], ["127.0.0.1", port]);
+      const nonce = "n".repeat(24);
+      const hello = await write(port, "/api/hello", { nonce });
+      assert.equal(hello.status, 200);
+      assert.deepEqual(hello.json, { proof: createHmac("sha256", lock.editor.key).update(`hello.${nonce}`).digest("base64url") });
+      // The answer is to that question only: it is no key, and no pass.
+      for (const key of [hello.json.proof, `owner.${Date.now() + 60_000}.${hello.json.proof}`, `hello.${nonce}.${hello.json.proof}`]) {
+        assert.equal((await write(port, "/api/editor", { action: "read" }, { headers: { "X-Worker-Bee-Key": key } })).status, 401);
+      }
+      assert.equal((await write(port, "/api/unlock", { ticket: `ticket.${Date.now() + 30_000}.${nonce}.${hello.json.proof}` })).status, 401);
+      // A number of its own choosing, of a sensible size, and asked as the console's own requests are.
+      for (const bad of [undefined, "", "short", "x".repeat(65), "has spaces in it, and more", 12345678901234567890, ["n".repeat(24)], { nonce }]) {
+        assert.equal((await write(port, "/api/hello", { nonce: bad })).status, 400, JSON.stringify(bad));
+      }
+      assert.equal((await call(port, { method: "POST", path: "/api/hello", body: { nonce }, headers: { "Content-Type": "application/json" } })).status, 403);
+      assert.equal((await write(port, "/api/hello", { nonce }, { headers: { Origin: "https://elsewhere.example" } })).status, 403);
+      assert.equal((await call(port, { path: "/api/hello" })).status, 404);
+    } finally { server.closeAllConnections(); server.close(); }
+  } finally { await s.cleanup(); }
 });

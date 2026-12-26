@@ -83,6 +83,17 @@ put it in `.env` as `NTFY_TOPIC`.
 The body of an alert names a conversation's title when one failed. If that shouldn't pass
 through someone else's server, run ntfy yourself or send only `"body": "Open the console"`.
 
+The **A notification on your phone** preset writes a destination like this one and points your
+alerts at it. In the console, it is under **Destinations → Add a destination**. In a terminal:
+
+```sh
+bee-router destination add phone --preset phone
+bee-router alert-test
+```
+
+You are asked for the topic, and it is kept in `.env` as `PHONE_TOPIC`. The second command sends a
+test alert, then closes it.
+
 ## Slack or Discord
 
 Both take a JSON message at an incoming-webhook address. Keep the address in `.env`.
@@ -97,6 +108,16 @@ Both take a JSON message at an incoming-webhook address. Keep the address in `.e
 ```
 
 For Discord, the field is `content` where Slack has `text`.
+
+The **A Slack or Discord channel** preset writes either one:
+
+```sh
+bee-router destination add slack --preset chat
+bee-router destination add discord --preset chat --set app=discord
+```
+
+You are asked for the incoming-webhook address, and it is kept in `.env` as `SLACK_WEBHOOK_URL` or
+`DISCORD_WEBHOOK_URL`.
 
 ## A task in your task list
 

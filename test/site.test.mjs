@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "../site/build.mjs";
 import { blocks, DOCS } from "../test-support/docs.mjs";
+import { catalog, DOCS as SITE } from "../src/setup.mjs";
 
 function site(t) {
   const dir = mkdtempSync(join(tmpdir(), "worker-bee-"));
@@ -58,4 +59,19 @@ test("every published CLI and recipe example copies exactly as written", t => {
   // The README opens with an ASCII diagram. It lives above the first guide.
   const examples = DOCS.flatMap(doc => blocks(doc).filter(b => doc !== "README.md" || b.lang || !b.code.includes("Bee CLI ──▶")));
   assert.deepEqual(snippets.sort(), examples.map(b => b.code).sort());
+});
+
+test("every docs page the console and the presets point at is on the site", t => {
+  const files = site(t);
+  const page = readFileSync(new URL("../src/console.html", import.meta.url), "utf8");
+  const named = [
+    ...[...page.matchAll(/data-doc="([^"]+)"/g)].map(m => m[1]),
+    ...[...page.matchAll(/\bdoc\("([^"]+)"\)/g)].map(m => m[1]),
+    ...catalog().presets.map(p => p.guide).filter(Boolean).map(g => { assert.ok(g.startsWith(SITE), g); return g.slice(SITE.length); }),
+  ];
+  // If these drop to nothing, the test has stopped looking.
+  assert.ok(named.length >= 10, `${named.length} links were followed`);
+  for (const name of named) assert.ok(files.has(name.split("#")[0]), `the site has ${name}`);
+  // The pages each audience is sent to: the console's, the agents', the commands' and the HTTP calls'.
+  for (const name of ["setup.html", "console.html", "agents.html", "commands.html", "http-api.html"]) assert.ok(files.has(name), name);
 });

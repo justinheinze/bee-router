@@ -4,17 +4,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { stopProcess } from "../src/proc.mjs";
 import { spawn } from "node:child_process";
-import { statSync, existsSync, readdirSync } from "node:fs";
+import { statSync, existsSync, readdirSync, symlinkSync } from "node:fs";
 import { main, parseArgs } from "../src/cli.mjs";
+import { createRouter } from "../src/router.mjs";
+import { startConsole } from "../src/console.mjs";
 import { VERSION } from "../src/version.mjs";
-import { conv, sampleRaw, receiver, held, project, until, sleep, tmp, BIN, FAKE_CLASSIFIER, readFileSync, writeFileSync, rmSync, join } from "../test-support/helpers.mjs";
+import { conv, sampleRaw, receiver, held, project, until, sleep, tmp, BIN, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "../test-support/helpers.mjs";
 
 const MIN = 60_000;
 
-/** Runs a command in this process and returns what it printed. */
-async function cli(args, { cwd, env = {} } = {}) {
+/**
+ * Runs a command in this process and returns what it printed. Nobody is at the keyboard unless the
+ * test says so: ask answers a hidden question, input is what was piped in, launch opens a page.
+ */
+async function cli(args, { cwd, env = {}, ask = null, input = async () => "", launch = async () => false } = {}) {
   const out = [], err = [];
-  const code = await main(args, { out: (s = "") => out.push(s), err: (s = "") => err.push(s), env, cwd });
+  const code = await main(args, { out: (s = "") => out.push(s), err: (s = "") => err.push(s), env, cwd, ask, input, launch });
   return { code, out: out.join("\n"), err: err.join("\n") };
 }
 
@@ -45,6 +50,12 @@ test("arguments: flags, values, and what is left over", () => {
   assert.throws(() => parseArgs(["--nope"]), /There is no option --nope/);
   assert.throws(() => parseArgs(["send", "1", "--to"]), /--to needs a value/);
   assert.throws(() => parseArgs(["--route="]), /--route needs a value/);
+  // Some are given as often as needed, and collect.
+  assert.deepEqual(parseArgs(["route", "add", "Ideas", "--say", "bee idea", "--say=save idea", "--set", "a=1", "--to", "notes,more"]), {
+    flags: { say: ["bee idea", "save idea"], set: ["a=1"], to: "notes,more" }, rest: ["route", "add", "Ideas"],
+  });
+  assert.deepEqual(parseArgs(["route", "set", "Ideas", "--description", ""]).flags, { description: "" });   // how a description is taken away
+  assert.throws(() => parseArgs(["--say"]), /--say needs a value/);
 });
 
 test("help, version, and a command that doesn't exist", async () => {
@@ -52,7 +63,8 @@ test("help, version, and a command that doesn't exist", async () => {
   assert.equal((await cli(["--version"])).out, VERSION);
   const help = await cli(["help"]);
   assert.equal(help.code, 0);
-  for (const word of ["run", "once", "init", "check", "dry-run", "test", "send", "status", "alert-test", "service install", "--config", "--backfill"]) {
+  for (const word of ["run", "once", "init", "check", "dry-run", "test", "send", "status", "alert-test", "service install", "--config", "--backfill",
+    "open", "routes", "route add", "route test", "destinations", "destination presets", "destination add", "destination test", "secrets", "secret set", "config-key", "mcp"]) {
     assert.ok(help.out.includes(word), `help mentions ${word}`);
   }
   assert.equal((await cli(["check", "--help"])).out, help.out);
@@ -116,7 +128,7 @@ test("check says what is set up, what is missing, and how to fix it", async () =
     assert.match(missing.out, /✓ nothing wrong with it/);
     assert.match(missing.out, /✓ the Bee CLI answers \(your account is in America\/Chicago\)/);
     assert.match(missing.out, /✓ notes \(Files · notes\): set up/);
-    assert.match(missing.out, /✗ hook \(Webhook\): HOOK_URL isn't set \(add HOOK_URL=… to the \.env file/);
+    assert.match(missing.out, /✗ hook \(Webhook\): HOOK_URL isn't set \(give it with "bee-router secret set HOOK_URL"/);
     assert.match(missing.out, /Everything: conversation → notes, hook/);
     assert.match(missing.out, /Not ready yet/);
 
@@ -536,6 +548,287 @@ test("told to stop, run lets the delivery under way finish; a second signal ends
   } finally {
     for (const child of children) child.kill("SIGKILL");
     await slow.close();
+    p.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------- setting up from the command line
+
+test("routes and destinations: adding, changing and removing them without opening the file", async () => {
+  const p = project({ config: filesOnly() });
+  const run = (...args) => cli([...args, "--config", p.configPath]);
+  try {
+    assert.equal((await run("destinations")).out, "✓ notes  Files · notes\n         gets Everything");
+    assert.match((await run("routes")).out, /^Everything\n  gets a conversation when\n    · always: it is the only route for conversations\n  delivers to notes\n/);
+
+    // Looked at first, then saved. The route the starter never wrote down is kept.
+    const looked = await run("destination", "add", "ideas", "--preset", "notes", "--set", "dir=ideas", "--dry-run");
+    assert.equal(looked.out, "Adds the destination ideas: files in a folder.\nEverything will send its conversations to notes and ideas.\nNothing was saved. Run it without --dry-run to save.");
+    assert.equal(p.json("bee-router.json").destinations.ideas, undefined);
+    const added = await run("destination", "add", "ideas", "--preset", "notes", "--set", "dir=ideas", "--set", "subfolder={{route}}", "--route", "Everything");
+    assert.match(added.out, /Saved\. Worker Bee isn't running: it reads this when it starts\.$/);
+    assert.deepEqual(p.json("bee-router.json").destinations.ideas, { type: "file", dir: "ideas", subfolder: "{{route}}" });
+    assert.deepEqual(p.json("bee-router.json").routes, { Everything: { to: ["notes", "ideas"] } });
+    assert.equal(p.json("data/config.previous.json").destinations.ideas, undefined);   // what it was before, to go back to
+
+    const route = await run("route", "add", "Ideas", "--to", "ideas", "--say", "bee idea", "--say", "save idea", "--description", "Things I think of.");
+    assert.equal(route.out.split("\n")[0], "Adds the route Ideas: its conversations go to ideas.");
+    assert.equal(route.out.split("\n")[1], "Saying “bee idea” or “save idea” sends a conversation to Ideas.");
+    const saved = p.json("bee-router.json");
+    assert.deepEqual(saved.routes.Ideas, { to: "ideas", description: "Things I think of." });
+    assert.deepEqual(saved.rules, { tags: [{ phrases: ["bee idea", "save idea"], route: "Ideas" }], fallback: "Everything" });
+
+    assert.equal((await run("route", "test", "bee idea a door that opens both ways")).out, "Goes to Ideas, because you said “bee idea”. It is delivered to ideas.\nNothing was sent.");
+    assert.equal(JSON.parse((await run("route", "test", "nothing much", "--json")).out).route, "Everything");
+    assert.match((await run("route", "test", "--type", "todo")).out, /^Skipped: no route takes todos\./);
+
+    // Settings one at a time: a number is a number, a list a list, anything else text.
+    await run("destination", "set", "ideas", "--set", "transcript=false", "--set", "maxTranscriptChars=5000", "--set", "filename={{day}} {{title | slug}}", "--unset", "subfolder");
+    assert.deepEqual(p.json("bee-router.json").destinations.ideas, { type: "file", dir: "ideas", transcript: false, maxTranscriptChars: 5000, filename: "{{day}} {{title | slug}}" });
+    const typed = await run("destination", "add", "runner", "--type", "command", "--set", 'run=["node", "file-it.mjs", ""]', "--set", "stdin=markdown", "--route", "Ideas", "--json");
+    assert.deepEqual(JSON.parse(typed.out).summary, ["Adds the destination runner: a program on this machine.", "Ideas will send its conversations to ideas and runner."]);
+    assert.deepEqual(p.json("bee-router.json").destinations.runner, { type: "command", run: ["node", "file-it.mjs", ""], stdin: "markdown" });
+
+    await run("route", "set", "Ideas", "--rename", "Thoughts", "--on", "conversation,journal", "--description", "", "--fallback");
+    const renamed = p.json("bee-router.json");
+    assert.deepEqual(renamed.routes.Thoughts, { to: ["ideas", "runner"], on: ["conversation", "journal"] });
+    assert.deepEqual(renamed.rules, { tags: [{ phrases: ["bee idea", "save idea"], route: "Thoughts" }], fallback: "Thoughts" });
+    await run("route", "set", "Thoughts", "--say", "bee pitch", "--kind", "pitch");
+    assert.deepEqual(p.json("bee-router.json").rules.tags[1], { phrases: ["bee pitch"], route: "Thoughts", kind: "pitch" });
+
+    // Removing: never by surprise.
+    const used = await run("destination", "remove", "ideas");
+    assert.equal(used.code, 1);
+    assert.match(used.err, /ideas is used by Everything and Thoughts\. Take it out of them first, or remove it with detach/);
+    assert.equal((await run("destination", "remove", "ideas", "--detach")).code, 0);
+    assert.deepEqual(p.json("bee-router.json").routes, { Everything: { to: ["notes"] }, Thoughts: { to: ["runner"], on: ["conversation", "journal"] } });
+    const gone = await run("route", "remove", "Thoughts");
+    assert.match(gone.out, /^Removes the route Thoughts\.\nSaying “bee idea” or “save idea” no longer sends to Thoughts\./);
+    assert.match(gone.err, /note: nothing sends to runner yet\. Say what does with: bee-router destination set "runner" --route <route>/);
+    assert.deepEqual(p.json("bee-router.json").rules, { tags: [], fallback: "Everything" });
+
+    // What can't be done is said, and nothing is written.
+    const before = p.read("bee-router.json");
+    for (const [args, message] of [
+      [["route"], /route takes add, set, remove or test/],
+      [["route", "add"], /Name the route/],
+      [["route", "add", "Everything", "--to", "notes"], /Everything is already a route\. Change it with: bee-router route set/],
+      [["route", "add", "New"], /Say where New delivers: --to <destination> \(yours: notes, runner\)/],
+      [["route", "set", "Nope", "--to", "notes"], /Nope isn't one of your routes \(Everything\)/],
+      [["route", "set", "Everything", "--kind", "memo"], /--kind goes with --say/],
+      [["route", "add", "New", "--to", "nowhere"], /"nowhere" isn't one of your destinations/],
+      [["route", "remove", "Everything"], /Everything is your only route/],
+      [["route", "test"], /Say what was said/],
+      [["destination"], /destination takes presets, add, set, remove or test/],
+      [["destination", "add", "x"], /Say what x is: --preset <id>/],
+      [["destination", "add", "x", "--preset", "nope"], /There is no preset "nope"/],
+      [["destination", "add", "x", "--type", "email"], /"email" isn't a type of destination \(webhook, command, file, mcp, hermes\)/],
+      [["destination", "add", "x", "--type", "file"], /needs "dir"/],
+      [["destination", "add", "notes", "--preset", "notes", "--set", "dir=x"], /notes is already a destination/],
+      [["destination", "add", "x", "--preset", "notes", "--set", "dir"], /--set takes key=value/],
+      [["destination", "set", "nope", "--set", "dir=x"], /nope isn't one of your destinations \(notes, runner\)/],
+      [["destination", "set", "notes", "--type", "webhook"], /can't be changed\. Add a new one/],
+      [["destination", "set", "notes", "--alerts", "--no-alerts"], /not both/],
+      [["destination", "set", "notes", "--alerts"], /"notes" writes files\. Alerts need a webhook/],
+      [["destination", "set", "notes"], /No settings would change/],
+      [["destination", "test", "nope"], /nope isn't one of your destinations/],
+    ]) {
+      const r = await run(...args);
+      assert.ok(r.code === 1 || r.code === 2, args.join(" "));
+      assert.match(r.err, message, args.join(" "));
+    }
+    assert.equal(p.read("bee-router.json"), before);
+  } finally { p.cleanup(); }
+});
+
+test("private values: asked for unseen or piped in, never on the command line, and never printed", async () => {
+  const p = project({ config: filesOnly() });
+  const run = (args, options) => cli([...args, "--config", p.configPath], options);
+  try {
+    assert.equal((await run(["secrets"])).out, "Your destinations ask for no private values.");
+    // A command line stays in the shell's history: a private setting is refused there.
+    const refused = await run(["destination", "add", "drive", "--preset", "google-docs", "--set", "url=https://script.example.com/x", "--set", "token=t"]);
+    assert.equal(refused.code, 2);
+    assert.match(refused.err, /url and token are private, and a command line stays in your shell's history/);
+    assert.equal(p.json("bee-router.json").destinations.drive, undefined);
+
+    // With nobody at the keyboard it is added, and what is missing is named with the command that sets it.
+    const added = await run(["destination", "add", "drive", "--preset", "google-docs", "--route", "Everything"]);
+    assert.match(added.out, /Still to set: DRIVE_WEBAPP_URL and DRIVE_TOKEN\.\n {2}bee-router secret set DRIVE_WEBAPP_URL\n {2}bee-router secret set DRIVE_TOKEN$/);
+    assert.equal((await run(["secrets"])).out, "✗ DRIVE_WEBAPP_URL  not set  (drive)\n✗ DRIVE_TOKEN       not set  (drive)\n\nSet one with: bee-router secret set <NAME>");
+
+    const piped = await run(["secret", "set", "DRIVE_TOKEN"], { input: async () => "made-up token 123\n" });
+    assert.equal(piped.out, "DRIVE_TOKEN is set. Worker Bee isn't running: it reads this when it starts.");
+    const asked = [];
+    const typed = await run(["secret", "set", "DRIVE_WEBAPP_URL"], { ask: async (q) => { asked.push(q); return "https://script.example.com/macros/s/abc/exec?x=1&y=2"; } });
+    assert.deepEqual(asked, ["DRIVE_WEBAPP_URL: "]);
+    assert.equal(typed.code, 0);
+    assert.equal(p.read(".env"), "\nDRIVE_TOKEN='made-up token 123'\nDRIVE_WEBAPP_URL='https://script.example.com/macros/s/abc/exec?x=1&y=2'\n");
+    if (process.platform !== "win32") assert.equal(statSync(join(p.dir, ".env")).mode & 0o777, 0o600);
+    const listed = await run(["secrets"]);
+    assert.equal(listed.out, "✓ DRIVE_WEBAPP_URL  set  (drive)\n✓ DRIVE_TOKEN       set  (drive)");
+    for (const r of [piped, typed, listed, await run(["secrets", "--json"]), await run(["destinations"])]) assert.ok(!`${r.out}${r.err}`.includes("made-up token") && !`${r.out}${r.err}`.includes("macros/s/abc"));
+
+    // The environment wins over the file, and that is said.
+    const shadowed = await run(["secret", "set", "DRIVE_TOKEN"], { input: async () => "another", env: { DRIVE_TOKEN: "from-env" } });
+    assert.match(shadowed.err, /the environment also sets DRIVE_TOKEN, and the environment wins/);
+    assert.match((await run(["secrets"], { env: { DRIVE_TOKEN: "from-env" } })).out, /✓ DRIVE_TOKEN       set, in the environment  \(drive\)/);
+
+    for (const [args, options, message] of [
+      [["secret", "set", "DRIVE_TOKEN", "the-value"], {}, /doesn't go on the command line/],
+      [["secret", "set", "OTHER"], { input: async () => "x" }, /No destination uses \$\{OTHER\}\. They ask for: DRIVE_WEBAPP_URL, DRIVE_TOKEN\./],
+      [["secret", "set", "DRIVE_TOKEN"], { input: async () => "\n" }, /No value was given for DRIVE_TOKEN\. Nothing was saved\./],
+      [["secret", "set", "DRIVE_TOKEN"], { input: async () => "two\nlines\n" }, /a value is one line/],
+      [["secret"], {}, /Use: bee-router secret set <NAME>/],
+    ]) {
+      const r = await run(args, options);
+      assert.notEqual(r.code, 0, args.join(" "));
+      assert.match(r.err, message, args.join(" "));
+    }
+
+    // Someone at the keyboard is asked for a preset's private answers as it is added.
+    const questions = [];
+    const answered = await run(["destination", "add", "hook", "--preset", "webhook"], { ask: async (q) => { questions.push(q); return " https://hooks.example.com/catch/abc "; } });
+    assert.deepEqual(questions, ["Address: "]);
+    assert.ok(!answered.out.includes("Still to set"));
+    assert.match(p.read(".env"), /^HOOK_URL=https:\/\/hooks\.example\.com\/catch\/abc$/m);
+    assert.equal(p.json("bee-router.json").destinations.hook.url, "${HOOK_URL}");
+    assert.ok(!p.read("bee-router.json").includes("hooks.example.com"));
+  } finally { p.cleanup(); }
+});
+
+test("with the router running, a change from the command line goes through it and is in use at once", async () => {
+  const hook = await receiver();
+  const p = project({ config: { destinations: { notes: { type: "file", dir: "notes" }, hook: { type: "webhook", url: "${HOOK_URL}" } } } });
+  const loaded = p.load();
+  const router = createRouter(loaded, { echo: false });
+  router.lock();
+  router.init();
+  const server = startConsole(router, { port: 0 });
+  const port = await server.ready;
+  const run = (args, options) => cli([...args, "--config", p.configPath], options);
+  try {
+    assert.equal(router.snapshot().status.destinations.find((d) => d.name === "hook").ready, false);
+    assert.equal((await run(["secret", "set", "HOOK_URL"], { input: async () => `${hook.url}/in` })).out, "HOOK_URL is set, and in use.");
+    assert.equal(router.snapshot().status.destinations.find((d) => d.name === "hook").ready, true);
+
+    const added = await run(["route", "add", "Hooked", "--to", "hook", "--say", "bee hook"]);
+    assert.match(added.out, /Saved, and in use\.$/);
+    assert.deepEqual(router.cfg().routes.Hooked, { to: ["hook"], on: ["conversation"] });
+    assert.match(router.LOG.join("\n"), /settings saved from the command line/);
+    assert.equal((await run(["route", "add", "Dry", "--to", "notes", "--dry-run"])).out.split("\n").at(-1), "Nothing was saved. Run it without --dry-run to save.");
+    assert.equal(router.cfg().routes.Dry, undefined);
+
+    // The same config under another spelling of its path (a folder reached through a link) is the same
+    // running router: the change goes through it, not into the file behind its back.
+    if (process.platform !== "win32") {
+      const link = `${p.dir}-link`;
+      symlinkSync(p.dir, link);
+      try {
+        const linked = await cli(["route", "add", "ViaLink", "--to", "notes", "--config", join(link, "bee-router.json")]);
+        assert.match(linked.out, /Saved, and in use\.$/);
+        assert.deepEqual(router.cfg().routes.ViaLink, { to: ["notes"], on: ["conversation"] });
+      } finally { rmSync(link); }
+    }
+
+    const tested = await run(["destination", "test", "hook"]);
+    assert.equal(tested.code, 0);
+    assert.match(tested.out, /^Sent a made-up conversation: “Booth chat with Northwind Logistics about a dispatcher pilot”\n✓ hook: /);
+    assert.equal(hook.requests.length, 1);
+    hook.respond(() => ({ status: 500, body: "no" }));
+    const failed = await run(["destination", "test", "hook", "--json"]);
+    assert.equal(failed.code, 1);
+    assert.equal(JSON.parse(failed.out).delivered, false);
+
+    // open: the pass travels in a file only its owner can read, and opens the console once.
+    const opened = [];
+    const open = await run(["open"], { launch: async (file) => { opened.push(file); return true; } });
+    assert.equal(open.code, 0);
+    assert.equal(open.out.split("\n")[0], `Opened http://127.0.0.1:${port}/ in your browser, unlocked for 30 minutes.`);
+    assert.deepEqual(opened, [join(p.dir, "data", "open-console.html")]);
+    if (process.platform !== "win32") assert.equal(statSync(opened[0]).mode & 0o777, 0o600);
+    const page = readFileSync(opened[0], "utf8");
+    const address = page.match(/content="0;url=([^"]+)"/)[1];
+    // To the address the console listens on, by number. Under the name "localhost" the browser may try
+    // the other loopback address first, and whatever program had taken that one would be handed the pass.
+    assert.match(address, new RegExp(`^http://127\\.0\\.0\\.1:${port}/#unlock=ticket\\.\\d+\\.[\\w-]+\\.[\\w-]+$`));
+    assert.ok(!page.includes("localhost"));
+    assert.ok(!open.out.includes("ticket."), "the pass is never printed");
+    const unlock = () => fetch(`http://127.0.0.1:${port}/api/unlock`, { method: "POST", headers: { "Content-Type": "application/json", "X-Bee-Console": "1" }, body: JSON.stringify({ ticket: address.split("#unlock=")[1] }) });
+    const first = await unlock();
+    assert.equal(first.status, 200);
+    assert.equal(existsSync(opened[0]), false, "once the pass is used, the page that carried it is gone");
+    const { key } = await first.json();
+    const read = await fetch(`http://127.0.0.1:${port}/api/editor`, { method: "POST", headers: { "Content-Type": "application/json", "X-Bee-Console": "1", "X-Worker-Bee-Key": key }, body: JSON.stringify({ action: "read" }) });
+    assert.equal((await read.json()).path, p.configPath);
+    assert.equal((await unlock()).status, 401);
+
+    // No screen to open a browser on: said so, with the other way in, and no pass is left lying about.
+    const headless = await run(["open"], { launch: async () => false });
+    assert.equal(headless.code, 1);
+    assert.match(headless.out, /There is no screen here to open a browser on\.\n.*\nTo unlock it there, paste a key from: bee-router config-key$/s);
+    assert.equal(existsSync(join(p.dir, "data", "open-console.html")), false);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    await router.stop();
+    await hook.close();
+    p.cleanup();
+  }
+  // And without a router, there is nothing to open.
+  const p2 = project({ config: filesOnly() });
+  try {
+    const r = await cli(["open", "--config", p2.configPath]);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /Worker Bee isn't running with its console on this machine/);
+  } finally { p2.cleanup(); }
+});
+
+test("a lock that outlived its router: whatever sits on its port is sent no key and no private value", async () => {
+  const p = project({ config: { destinations: { hook: { type: "webhook", url: "${HOOK_URL}" } } } });
+  // It answers yes to everything, as something would that wanted to be taken for the router.
+  const other = await receiver(() => ({ body: { proof: "made-up", saved: true, names: ["HOOK_URL"], summary: ["Done."], settings: [] } }));
+  let listening = true;
+  // The lock a router leaves when it is stopped hard, once its process number belongs to something else that is alive.
+  mkdirSync(join(p.dir, "data"), { recursive: true });
+  writeFileSync(join(p.dir, "data", "router.lock"), JSON.stringify({
+    pid: process.pid, since: new Date().toISOString(), editor: { key: "k".repeat(43), host: "127.0.0.1", port: other.port, path: p.configPath },
+  }), { mode: 0o600 });
+  const run = (args, options) => cli([...args, "--config", p.configPath], options);
+  const secret = "made-up-private-value-123";
+  try {
+    const set = await run(["secret", "set", "HOOK_URL"], { input: async () => secret });
+    assert.equal(set.code, 1);
+    assert.match(set.err, /^bee-router: What answers on 127\.0\.0\.1:\d+ isn't the Worker Bee this config belongs to, so nothing was sent to it\./);
+    assert.equal((await run(["route", "add", "Hooked", "--to", "hook", "--say", "bee hook"])).code, 1);
+    assert.equal((await run(["destination", "test", "hook"])).code, 1);
+    // Nor is the browser sent there with a pass.
+    const opened = [];
+    const open = await run(["open"], { launch: async (file) => { opened.push(file); return true; } });
+    assert.equal(open.code, 1);
+    assert.match(open.err, /isn't the Worker Bee this config belongs to/);
+    assert.deepEqual([opened, existsSync(join(p.dir, "data", "open-console.html"))], [[], false]);
+    // All it was ever sent is the question: no key, and nothing of the owner's.
+    assert.deepEqual(other.requests.map((r) => r.url), ["/api/hello", "/api/hello", "/api/hello", "/api/hello"]);
+    for (const r of other.requests) {
+      assert.equal(r.headers["x-worker-bee-key"], undefined);
+      assert.deepEqual(Object.keys(r.json), ["nonce"]);
+      assert.ok(!r.body.includes(secret));
+    }
+    // And what it answered was believed in nothing: no value was kept, no route was added.
+    assert.ok(!p.read(".env").includes(secret));
+    assert.equal(p.json("bee-router.json").routes, undefined);
+
+    // A router from before this question knows no such address. Said for what it is.
+    other.respond(() => ({ status: 404, body: { error: "Not found" } }));
+    assert.match((await run(["secret", "set", "HOOK_URL"], { input: async () => secret })).err, /^bee-router: The Worker Bee that is running is older than this command\. Restart it, then run this again\.$/);
+    // And nothing on the port at all.
+    await other.close();
+    listening = false;
+    assert.match((await run(["secret", "set", "HOOK_URL"], { input: async () => secret })).err, /^bee-router: Worker Bee isn't answering on 127\.0\.0\.1:\d+, though its lock file says it is running\. Start it again, then run this again\.$/);
+    assert.ok(!p.read(".env").includes(secret));
+  } finally {
+    if (listening) await other.close();
     p.cleanup();
   }
 });
