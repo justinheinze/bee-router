@@ -166,8 +166,18 @@ export function project({ config, env = {}, world = {} } = {}) {
   const configPath = join(dir, "bee-router.json");
   const worldPath = join(dir, "world.json");
   const w = { timezone: "America/Chicago", conversations: [], todos: [], journals: [], daily_summaries: [], facts: [], clusters: [], ...world };
-  // Written beside it and moved into place: the pretend Bee CLI never reads half a file.
-  const save = () => { writeFileSync(`${worldPath}.new`, JSON.stringify(w)); renameSync(`${worldPath}.new`, worldPath); };
+  // Written beside it and moved into place: the pretend Bee CLI never reads half a file. Windows
+  // refuses the move for the moment that CLI has the old file open, so it is tried again.
+  const save = () => {
+    writeFileSync(`${worldPath}.new`, JSON.stringify(w));
+    for (let tries = 0; ; tries++) {
+      try { return renameSync(`${worldPath}.new`, worldPath); }
+      catch (e) {
+        if (!["EPERM", "EBUSY", "EACCES"].includes(e.code) || tries >= 50) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
+  };
   save();
   const raw = { ...config, bee: { finalizeGraceSeconds: 0, ...(config.bee ?? {}), command: ["node", FAKE_BEE, "--world", worldPath] } };
   writeFileSync(configPath, JSON.stringify(raw, null, 2));
