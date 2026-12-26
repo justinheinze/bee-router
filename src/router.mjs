@@ -12,10 +12,10 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSyn
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { createEditor } from "./editor.mjs";
+import { createEditor, reach } from "./editor.mjs";
 import { overview, tryRoute } from "./setup.mjs";
 import { VERSION } from "./version.mjs";
-import { loadConfig, writeJson, editableView, applyPatch, settingsFrom, saveSettings } from "./config.mjs";
+import { loadConfig, writeJson, readPlainFile, editableView, applyPatch, settingsFrom, saveSettings } from "./config.mjs";
 import { createBee, isLoginError, isGone, firstLine } from "./bee.mjs";
 import { createClassifier } from "./classify.mjs";
 import { decide, decideSimple, destinationsOf, routesFor, scheduleFor, placeFor } from "./rules.mjs";
@@ -1473,15 +1473,19 @@ export function createRouter(loaded, {
   // One router per data folder: two would each deliver everything.
   const lockPath = join(dataDir, "router.lock");
   let locked = false, connection;
+  const lockedSince = new Date().toISOString();
+  // The lock as it is, if it is an ordinary file: never read through a link, never waited for.
+  const heldLock = () => { try { return JSON.parse(readPlainFile(lockPath)); } catch { return null; } };
   /**
    * The console is listening on host:port. taken: the other loopback address ("[::1]:4747") when
    * another program already had it, so that the name "localhost" can lead to that program.
    */
   function consoleReady(host, port, { taken = null } = {}) {
-    connection = editor.connection(host, port);
-    if (locked) writeJson(lockPath, { ...readJson(lockPath), editor: connection }, 0o600);
+    // The lock tells the commands where the console is, and whether to send people there by number.
+    connection = { ...editor.connection(host, port), ...(taken ? { taken } : {}) };
+    if (locked) writeJson(lockPath, { pid: process.pid, since: lockedSince, editor: connection }, 0o600);
     consoleByNumber = Boolean(taken);
-    const here = `${host.includes(":") ? `[${host}]` : host}:${port}`;
+    const here = `${reach(host)}:${port}`;
     if (taken) {
       problem("console", `another program answers as localhost:${port}`,
         `The console listens on ${here}. The name "localhost" can also lead to ${taken}, and another program was already listening there when Worker Bee started, so a page opened as http://localhost:${port} may be that program's and not Worker Bee's.\n\nOpen the console as http://${here}, and paste a key only there. To clear this, stop the other program or give the console another port ("console": { "port": … }), then restart Worker Bee.`);
@@ -1493,18 +1497,21 @@ export function createRouter(loaded, {
     // What is in the data folder says where a key is sent and what waits to be delivered.
     try {
       const info = statSync(dataDir);
-      if (typeof process.getuid === "function" && (info.uid !== process.getuid() || (info.mode & 0o002))) {
-        log(`the data folder ${dataDir} ${info.uid !== process.getuid() ? "belongs to another user" : "can be changed by every user of this machine"}. Keep it yours alone: chmod 700 "${dataDir}"`);
+      if (typeof process.getuid === "function" && (info.uid !== process.getuid() || (info.mode & 0o022))) {
+        const open = info.uid !== process.getuid() ? "belongs to another user" : info.mode & 0o002 ? "can be changed by every user of this machine" : "can be changed by everyone in its group";
+        log(`the data folder ${dataDir} ${open}. Keep it yours alone: chmod 700 "${dataDir}"`);
       }
     } catch {}
     for (let tries = 0; tries < 2; tries++) {
       try {
-        writeFileSync(lockPath, JSON.stringify({ pid: process.pid, since: new Date().toISOString(), editor: connection }), { flag: "wx", mode: 0o600 });
+        writeFileSync(lockPath, JSON.stringify({ pid: process.pid, since: lockedSince, editor: connection }), { flag: "wx", mode: 0o600 });
         locked = true;
         return;
       } catch (e) {
         if (e.code !== "EEXIST") throw e;
-        const held = readJson(lockPath);
+        // Something that isn't an ordinary file under the lock's name (a link, a pipe) holds
+        // nobody's lock: it is cleared away like one left behind.
+        const held = heldLock();
         if (held?.pid === process.pid) { locked = true; return; }
         let alive = false;
         try { if (held?.pid) { process.kill(held.pid, 0); alive = true; } } catch (err) { alive = err.code === "EPERM"; }
@@ -1514,12 +1521,12 @@ export function createRouter(loaded, {
         try { unlinkSync(lockPath); } catch {}   // left behind by one that crashed
       }
     }
-    throw new Error(`Couldn't take ${lockPath}`);
+    throw new Error(`Couldn't take ${lockPath}: something that isn't Worker Bee's lock is in its place. Remove it, then start Worker Bee again.`);
   }
   function unlock() {
     if (!locked) return;
     locked = false;
-    try { if (readJson(lockPath)?.pid === process.pid) unlinkSync(lockPath); } catch {}
+    try { if (heldLock()?.pid === process.pid) unlinkSync(lockPath); } catch {}
   }
 
   let tickTimer = null, streamStarted = false;
@@ -1650,7 +1657,8 @@ export function createRouter(loaded, {
       } catch (e) {
         const message = redact(e?.message ?? String(e), secrets);
         journal({ key: p.key, destination: name, status: "failed", attempt: 1, byHand: true, error: message });
-        out.push({ destination: name, delivered: false, error: message });
+        // missing: the private value it waits for, when that is all that is wrong.
+        out.push({ destination: name, delivered: false, error: message, ...(e instanceof MissingSetting ? { missing: e.setting } : {}) });
       }
     }
     return out;

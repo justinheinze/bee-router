@@ -3,7 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { statSync, existsSync, readdirSync, appendFileSync } from "node:fs";
+import { statSync, lstatSync, existsSync, readdirSync, appendFileSync, symlinkSync, chmodSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createRouter } from "../src/router.mjs";
 import { run, ProcessError } from "../src/proc.mjs";
 import { conv, said, words, sampleRaw, receiver, held, project, until, sleep, T0, EXPO, VENUE, FIX, FAKE_MCP, FAKE_CLASSIFIER, readFileSync, writeFileSync, mkdirSync, rmSync, join } from "../test-support/helpers.mjs";
@@ -2094,6 +2095,39 @@ test("the live connection isn't called down while that is being found out: not b
     assert.equal(r.problems().stream.since, since, "on record as down since it dropped");
     assert.equal(r.status.stream, "reconnecting");
   } finally { await pager.close(); await s.cleanup(); }
+});
+
+test("what stands under the lock's name and isn't a lock is cleared away, and an open data folder is said", { skip: process.platform === "win32" }, async () => {
+  const s = await setup();
+  try {
+    const dataDir = join(s.p.dir, "data"), lock = join(dataDir, "router.lock"), elsewhere = join(s.p.dir, "elsewhere.json");
+    mkdirSync(dataDir, { recursive: true });
+    // A link to a file that names a process that is alive. It is somebody's file, not a lock that is held.
+    writeFileSync(elsewhere, JSON.stringify({ pid: process.ppid }));
+    symlinkSync(elsewhere, lock);
+    let r = s.make();
+    r.lock();
+    assert.ok(lstatSync(lock).isFile(), "the lock is a file of its own again");
+    assert.equal(JSON.parse(readFileSync(lock, "utf8")).pid, process.pid);
+    assert.deepEqual(JSON.parse(readFileSync(elsewhere, "utf8")), { pid: process.ppid }, "what the link pointed at is left as it was");
+    await r.stop();
+    // A pipe. Opening one waits for somebody to write into it, and starting must not.
+    execFileSync("mkfifo", [lock]);
+    r = s.make();
+    r.lock();
+    assert.ok(lstatSync(lock).isFile());
+    await r.stop();
+    // A data folder that others can change is said at the start, by how open it is.
+    for (const [mode, told] of [[0o770, "can be changed by everyone in its group"], [0o777, "can be changed by every user of this machine"], [0o700, null]]) {
+      chmodSync(dataDir, mode);
+      r = s.make();
+      r.lock();
+      const said = r.LOG.filter((l) => l.includes("Keep it yours alone"));
+      if (told) assert.ok(said.length === 1 && said[0].endsWith(`the data folder ${dataDir} ${told}. Keep it yours alone: chmod 700 "${dataDir}"`), `${mode.toString(8)}: ${said}`);
+      else assert.deepEqual(said, []);
+      await r.stop();
+    }
+  } finally { await s.cleanup(); }
 });
 
 test("one router per data folder: a second process is refused, a crashed one's lock is taken over", async () => {

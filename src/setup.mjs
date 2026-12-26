@@ -5,7 +5,7 @@
 // the command line and the MCP tools all call what is here, so each offers the same things in the
 // same words. Nothing in this file reads or writes a file: it works on the config's own JSON.
 
-import { normalize, inspect } from "./config.mjs";
+import { normalize, inspect, CONFIG_LIMIT } from "./config.mjs";
 import { schema, check } from "./schema.mjs";
 import { references } from "./template.mjs";
 import { decide, decideSimple, destinationsOf, routesFor } from "./rules.mjs";
@@ -658,7 +658,7 @@ export function differences(before, after, path = [], out = []) {
  * hints: { about, renamed } from hintsOf(), for a change that was asked for by name.
  */
 export function review(raw, cfg, draft, env = () => undefined, { about = null, renamed = null } = {}) {
-  if (!object(draft) || Buffer.byteLength(JSON.stringify(draft)) > 240 * 1024) throw new Error("Use a JSON object no larger than 240 KiB.");
+  if (!object(draft) || Buffer.byteLength(JSON.stringify(draft)) > CONFIG_LIMIT) throw new Error("Use a JSON object no larger than 240 KiB.");
   const errors = check(draft, schema);
   if (errors.length) throw new Error(errors.slice(0, 6).join("\n"));
   const next = normalize(draft);
@@ -700,11 +700,11 @@ export function review(raw, cfg, draft, env = () => undefined, { about = null, r
   return { next, changes, warnings, notes, summary: summarize(raw, draft, { renamed }), needs };
 }
 
-/** Every string in a destination that a change adds or alters, with where it is: [["destinations.docs.url", "https://…"], …]. */
-function alteredStrings(before, after, path, out = []) {
+/** Every string that a change adds or alters, with where it is: [["destinations.docs.url", "https://…"], …]. */
+function alteredStrings(before, after, path = "", out = []) {
   if (typeof after === "string") { if (after !== before) out.push([path, after]); }
   else if (Array.isArray(after)) after.forEach((x, i) => alteredStrings(Array.isArray(before) ? before[i] : undefined, x, `${path}[${i}]`, out));
-  else if (object(after)) for (const [k, v] of Object.entries(after)) alteredStrings(object(before) ? before[k] : undefined, v, `${path}.${k}`, out);
+  else if (object(after)) for (const [k, v] of Object.entries(after)) alteredStrings(object(before) ? before[k] : undefined, v, path ? `${path}.${k}` : k, out);
   return out;
 }
 
@@ -712,49 +712,103 @@ function alteredStrings(before, after, path, out = []) {
 const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 // Marks that take no room at all: two names that read the same can differ by one.
 const UNSEEN = /[\u00AD\u200B\u2060\uFEFF]/;
-const ADDRESS = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
-// One word with letters of the usual alphabet and of one whose letters can look the same.
-const TWO_ALPHABETS = /(?=\p{L}*\p{Script=Latin})(?=\p{L}*[\p{Script=Cyrillic}\p{Script=Greek}])\p{L}+/gu;
+// A scheme is short. Said here so that one very long word costs one look, not one for each of its letters.
+const ADDRESS = /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi;
+// The kinds of address whose host a program looks up as a name. Others are taken as they are written.
+const LOOKED_UP = ["http:", "https:", "ws:", "wss:", "ftp:"];
+const PLACEHOLDER = /\{\{[^{}]*\}\}/g;
+// Stands where a {{placeholder}} was, while an address is looked at.
+const FILLED = "\uFFFC";
+const FILLED_SCHEME = /\uFFFC[a-z0-9+.-]{0,30}:\/\//i;
+const OTHER_ALPHABET = /[\p{Script=Cyrillic}\p{Script=Greek}]/u;
 const codePoint = (ch) => `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+// Settings that are words for people, in any language and writing. No name is looked up from them.
+const PROSE = /^(about$|kinds\.|rules\.(tags|schedules|places)\[|rules\.classifier\.(keepHint|label)$|routes\..+\.description$)/;
+// As many as are said about one change. More than that is one thing said many times.
+const MOST = 40;
 
-/**
- * Text that isn't what it looks like, in what a change writes into a destination. A name can be
- * spelled with letters of another alphabet that look the same as the usual ones, an address can
- * start with the name of another place, and the review shows text as it is written. So where an
- * address really leads is said in plain letters, and a word that only looks like a name is named.
- */
-function disguises(raw, draft) {
+/** What one changed string hides, in sentences. names: whether a name in it is looked up (not prose). */
+function hiddenIn(where, text, { names, address }) {
   const out = [];
-  const was = object(raw.destinations) ? raw.destinations : {};
-  for (const [name, d] of Object.entries(object(draft.destinations) ? draft.destinations : {})) {
-    for (const [where, text] of alteredStrings(was[name], d, `destinations.${name}`)) {
-      if (BIDI.test(text)) out.push(`${where}: it has marks that change the order text is shown in, so it may not say what it seems to.`);
-      if (UNSEEN.test(text)) out.push(`${where}: it has marks that can't be seen, so it may not be the name it seems to be.`);
-      for (const [address] of text.matchAll(ADDRESS)) {
-        let u;
-        try { u = new URL(address); } catch { continue; }
-        // What stands before an @ is a name to sign in with, and can be written to look like the
-        // place itself. Private values written as ${NAME} are what belongs there.
-        let login = `${u.username}${u.password}`;
-        try { login = decodeURIComponent(login); } catch {}
-        if (login.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, "")) out.push(`${where}: the address leads to ${u.hostname}. What stands before the @ in it is a name to sign in with, not the place it goes to.`);
-        if (/[^\x00-\x7F]/.test(address) && /(^|\.)xn--/.test(u.hostname)) out.push(`${where}: the address leads to ${u.hostname}. That is its name in plain letters. As written, it has letters of another alphabet, which can look the same as the usual ones.`);
-      }
-      // Outside an address there is no plain spelling to give, so the word itself is pointed at.
-      for (const [word] of text.replace(ADDRESS, " ").matchAll(TWO_ALPHABETS)) {
-        const odd = [...new Set([...word].filter((ch) => /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(ch)).map(codePoint))];
-        out.push(`${where}: "${word}" has letters of two alphabets in one word (${odd.join(", ")} ${odd.length > 1 ? "are" : "is"} not the usual letter${odd.length > 1 ? "s" : ""}), so it may not be the name it seems to be.`);
-      }
+  if (names && BIDI.test(text)) out.push(`${where}: it has marks that change the order text is shown in, so it may not say what it seems to.`);
+  if (names && UNSEEN.test(text)) out.push(`${where}: it has marks that can't be seen, so it may not be the name it seems to be.`);
+
+  // Addresses: each one found in the text, and the whole text as a program given it would read it
+  // (a tab or a line break inside an address is dropped by whatever opens it).
+  const plain = text.replace(PLACEHOLDER, FILLED);
+  const whole = plain.trim();
+  const found = new Set(plain.match(ADDRESS) ?? []);
+  if (/^[a-z][a-z0-9+.-]{0,30}:\/\//i.test(whole)) found.add(whole);
+  const varies = `${where}: a {{placeholder}} stands in the name of the place this address leads to, so where it goes can differ with what is delivered.`;
+  const said = new Set();
+  const say = (line) => { if (!said.has(line)) { said.add(line); out.push(line); } };
+  if ((address && whole.startsWith(FILLED)) || FILLED_SCHEME.test(plain)) say(varies);
+  for (const written of found) {
+    const authority = written.slice(written.indexOf("://") + 3).split(/[/?#]/)[0];
+    if (authority.includes(FILLED)) { say(varies); continue; }
+    let u;
+    try { u = new URL(written); } catch { continue; }
+    // What stands before an @ is a name to sign in with, and can be written to look like the
+    // place itself. Private values written as ${NAME} are what belongs there.
+    let login = `${u.username}${u.password}`;
+    try { login = decodeURIComponent(login); } catch {}
+    if (login.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, "")) say(`${where}: the address leads to ${u.hostname}. What stands before the @ in it is a name to sign in with, not the place it goes to.`);
+    // Where it leads is said whenever that isn't what is written in its place: the name spelled
+    // with look-alike letters of another alphabet, in code (%65), as one number, or with a mark
+    // inside it. What is written there: after any sign-in name, before any port.
+    const place = authority.slice(authority.lastIndexOf("@") + 1).replace(/:\d*$/, "").toLowerCase();
+    if (!LOOKED_UP.includes(u.protocol) || !u.hostname || place === u.hostname) continue;
+    say(/[^\x00-\x7F]/.test(authority)
+      ? `${where}: the address leads to ${u.hostname}. That is its name in plain letters. As written, it has letters of another alphabet, which can look the same as the usual ones.`
+      : `${where}: the address leads to ${u.hostname}. It is written another way here (in code, as a number, or with a gap in it), so check that this is the place you mean.`);
+  }
+
+  // A word with letters of the usual alphabet and of one whose letters can look the same. There is
+  // no plain spelling to give, so the word is pointed at. One word at a time: a long text costs one look.
+  if (names) {
+    let first = null, more = 0;
+    for (const [word] of text.matchAll(/\p{L}+/gu)) {
+      if (!OTHER_ALPHABET.test(word) || !/\p{Script=Latin}/u.test(word)) continue;
+      if (first) more += 1; else first = word;
+    }
+    if (first) {
+      const odd = [...new Set([...first].filter((ch) => OTHER_ALPHABET.test(ch)).map(codePoint))];
+      const shown = first.length > 60 ? `${first.slice(0, 59)}…` : first;
+      out.push(`${where}: "${shown}" has letters of two alphabets in one word (${odd.slice(0, 6).join(", ")} ${odd.length > 1 ? "are" : "is"} not the usual letter${odd.length > 1 ? "s" : ""}), so it may not be the name it seems to be.${more ? ` So ${more === 1 ? "does one more word" : `do ${more} more words`} in it.` : ""}`);
     }
   }
   return out;
 }
 
 /**
+ * Text that isn't what it looks like, in what a change writes anywhere in the config. A name can
+ * be spelled with letters of another alphabet that look the same as the usual ones, written in
+ * code or as a number, or stand behind the name of another place, and the review shows text as it
+ * is written. So where an address really leads is said in plain letters, and a word that only
+ * looks like a name is pointed at.
+ */
+function disguises(raw, draft) {
+  // The settings that are an address and nothing else: where a destination sends, and the console's own.
+  const addresses = new Set(typeof draft.console?.url === "string" ? ["console.url"] : []);
+  for (const [name, d] of Object.entries(object(draft.destinations) ? draft.destinations : {})) {
+    if (!object(d)) continue;
+    if (typeof d.url === "string") addresses.add(`destinations.${name}.url`);
+    for (const part of ["check", "resolve", "delete"]) if (object(d[part]) && typeof d[part].url === "string") addresses.add(`destinations.${name}.${part}.url`);
+  }
+  const out = [];
+  for (const [where, text] of alteredStrings(raw, draft)) {
+    out.push(...hiddenIn(where, text, { names: !PROSE.test(where), address: addresses.has(where) }));
+    if (out.length > MOST) break;
+  }
+  return out.length > MOST ? [...out.slice(0, MOST), `And more of the same kind: ${MOST} are listed.`] : out;
+}
+
+/**
  * A private value that a destination would start to use without having been given it for that:
- * one from the environment Worker Bee was started in (which holds more than Worker Bee's own), or
- * one that another destination uses. Either would go wherever the destination sends things.
- * env.where(name) says where a value comes from: "environment", "file" or null.
+ * one that is already set (in Worker Bee's .env file, or in the environment it was started in,
+ * which holds more than Worker Bee's own), or one that another destination uses. Either would go
+ * wherever the destination sends things. A value that comes with the change itself was given for it.
+ * env.where(name) says where a value comes from: "given" (with this change), "environment", "file" or null.
  */
 function borrowed(raw, draft, env) {
   const out = [];
@@ -764,12 +818,13 @@ function borrowed(raw, draft, env) {
     const before = has(was, name) ? references(was[name]).settings : new Set();
     for (const setting of references(d).settings) {
       if (before.has(setting) || !env(setting)) continue;
+      const from = env.where?.(setting) ?? null;
+      if (from === "given") continue;
       const others = Object.keys(was).filter((n) => n !== name && references(was[n]).settings.has(setting));
-      if (env.where?.(setting) === "environment" && !others.length) {
-        out.push(`${name} would use \${${setting}}, which nobody set for Worker Bee: it comes from the environment Worker Bee was started in. Its value would go wherever ${name} sends things.`);
-      } else if (others.length) {
-        out.push(`${name} would use \${${setting}}, the private value of ${andList(others)}. Its value would go wherever ${name} sends things.`);
-      }
+      const whose = others.length ? `the private value of ${andList(others)}`
+        : from === "environment" ? "a value from the environment Worker Bee was started in"
+          : "a private value that is already set";
+      out.push(`${name} would use \${${setting}}, ${whose}. Its value would go wherever ${name} sends things.`);
     }
   }
   return out;
@@ -817,7 +872,7 @@ export function stage(action, raw, cfg, spec, env = () => undefined, options = {
   const made = draftFor(action, raw, cfg, spec, options);
   const secrets = made.secrets ?? {};
   const valueOf = (name) => (has(secrets, name) ? secrets[name] : env(name));
-  valueOf.where = (name) => (has(secrets, name) ? "file" : env.where?.(name) ?? null);
+  valueOf.where = (name) => (has(secrets, name) ? "given" : env.where?.(name) ?? null);
   return { ...review(raw, cfg, made.draft, valueOf, hintsOf(action, made)), draft: made.draft, name: made.name, secrets };
 }
 

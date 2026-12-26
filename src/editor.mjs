@@ -43,18 +43,30 @@ const sameFile = (a, b) => {
  */
 function readLock(loaded) {
   const path = join(loaded.dataDir, "router.lock");
-  const refused = () => Object.assign(new Error(`${path} isn't Worker Bee's own lock: it belongs to another user, or it is a link to another file. It says where a key would be sent, so nothing was sent and nothing was saved. Make the data folder yours alone (chmod 700 "${loaded.dataDir}"), delete that file, then start Worker Bee again.`), { distrusted: true });
+  const said = (message) => Object.assign(new Error(message), { distrusted: true });
+  const refused = () => said(`${path} isn't Worker Bee's own lock: it belongs to another user, or it is a link to another file. It says where a key would be sent, so nothing was sent and nothing was saved. Make the data folder yours alone (chmod 700 "${loaded.dataDir}"), delete that file, then start Worker Bee again.`);
+  const posix = typeof process.getuid === "function";
   let fd;
   // Never through a link: what a link points at is somebody's choice of file, not the router's lock.
-  try { fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); }
-  catch (e) { throw ["ELOOP", "EMLINK"].includes(e.code) ? refused() : e; }
+  // And without waiting: a pipe put there under the lock's name would otherwise hold the command for good.
+  try { fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
+  catch (e) {
+    if (["ELOOP", "EMLINK"].includes(e.code)) throw refused();
+    // There, and not this user's to read: a Worker Bee that someone else runs. Not "not running".
+    if (posix && ["EACCES", "EPERM"].includes(e.code)) {
+      throw said(`${path} can't be read: Worker Bee runs here as another user. Nothing was sent and nothing was saved. Run this as the user Worker Bee runs as.`);
+    }
+    throw e;
+  }
   try {
     const info = fstatSync(fd);
-    if (typeof process.getuid === "function") {
+    if (posix) {
       const me = process.getuid();
       let owner = me;
-      if (me === 0) { try { owner = statSync(loaded.path).uid; } catch {} }
-      if (!info.isFile() || info.uid !== owner) throw refused();
+      // Asked as root, the lock is the router's when it belongs to whoever the data folder belongs to.
+      if (me === 0) { try { owner = statSync(loaded.dataDir).uid; } catch {} }
+      // One name only: a second name for a file is a way to put somebody's own file in the lock's place.
+      if (!info.isFile() || info.uid !== owner || info.nlink !== 1) throw refused();
     }
     return JSON.parse(readFileSync(fd, "utf8"));
   } finally { closeSync(fd); }
@@ -74,16 +86,18 @@ function running(loaded) {
   return lock.editor;
 }
 
+/** taken: the other loopback address ("[::1]:4747") when another program had it before the console could. */
 export function accessFor(loaded, role) {
-  const { key, port, host } = running(loaded);
+  const { key, port, host, taken = null } = running(loaded);
   const grant = `${role}.${Date.now() + lifetime}`;
-  return { port, host, token: `${grant}.${sign(key, grant)}` };
+  return { port, host, taken, token: `${grant}.${sign(key, grant)}` };
 }
 
 /**
  * How this machine reaches a console that listens on `host`: by number, never by the name
- * "localhost". The console holds one loopback address. Under the name, a browser or a program may
- * try the other one first, and whatever had taken that one would be handed what was meant for us.
+ * "localhost". The name leads to either of the machine's two own addresses. The console takes
+ * both when it can, and when another program had one of them first, whatever is sent by name
+ * could be handed to that program.
  */
 export const reach = (host) => (host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "[::1]" : String(host).includes(":") ? `[${host}]` : String(host));
 
@@ -298,7 +312,19 @@ export function createEditor(loaded, current, save, does = {}) {
       if (!owner && role !== "writer") {
         throw new Error("A test delivers a made-up item for real, so it is the owner's to send: in the console under Destinations, or with \"bee-router destination test <name>\".");
       }
-      return does.testDestination(String(body.name ?? ""), { type: body.type ?? null });
+      const sent = await does.testDestination(String(body.name ?? ""), { type: body.type ?? null });
+      if (owner) return sent;
+      // An agent is told whether it arrived and what the destination said back. Why it didn't can
+      // name a program or a folder, and where it landed can be a path on this machine: those are
+      // the owner's to see. The name of a private value that is missing is for the agent to pass on.
+      const { link, error, missing, ...told } = sent;
+      if (typeof link === "string" && /^https?:\/\//i.test(link)) told.link = link;
+      if (!sent.delivered) {
+        told.error = missing ? `${missing} isn't set. The owner sets it in the console under Destinations, or with "bee-router secret set ${missing}".`
+          : `It didn't go through. The owner sees why in the console under Destinations, or with "bee-router destination test".`;
+        if (missing) told.missing = missing;
+      }
+      return told;
     }
 
     // ------------------------------------------------ changes
@@ -338,7 +364,7 @@ export function createEditor(loaded, current, save, does = {}) {
 
     // Checked against what is in use now, whatever it was built on. A value that comes with the change counts as set.
     const valueOf = (name) => (Object.hasOwn(secrets, name) ? secrets[name] : env(name));
-    valueOf.where = (name) => (Object.hasOwn(secrets, name) ? "file" : env.where?.(name) ?? null);
+    valueOf.where = (name) => (Object.hasOwn(secrets, name) ? "given" : env.where?.(name) ?? null);
     const { next, changes, warnings, notes, summary, needs } = review(raw, cfg, draft, valueOf, hints);
     const proof = sign(key, version + JSON.stringify(draft));
     // What of this change waits for the owner, whoever staged it and however they were started.

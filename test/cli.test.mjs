@@ -3,8 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { stopProcess } from "../src/proc.mjs";
-import { spawn } from "node:child_process";
-import { statSync, existsSync, readdirSync, symlinkSync } from "node:fs";
+import { spawn, execFileSync } from "node:child_process";
+import { statSync, existsSync, readdirSync, symlinkSync, linkSync } from "node:fs";
+import { createServer as listener } from "node:net";
 import { main, parseArgs } from "../src/cli.mjs";
 import { createRouter } from "../src/router.mjs";
 import { startConsole } from "../src/console.mjs";
@@ -834,6 +835,30 @@ test("a lock that outlived its router: whatever sits on its port is sent no key 
   }
 });
 
+test("the key comes with where not to paste it when another program answers as localhost", async (t) => {
+  const squatter = listener((socket) => socket.destroy());
+  // Not every machine has the second of its own addresses.
+  if (!(await new Promise((resolve) => { squatter.once("error", () => resolve(false)); squatter.listen(0, "::1", () => resolve(true)); }))) return t.skip("this machine has no [::1]");
+  const port = squatter.address().port;
+  const p = project({ config: { destinations: { notes: { type: "file", dir: "notes" } }, console: { port } } });
+  const router = createRouter(p.load(), { echo: false });
+  router.lock();
+  router.init();
+  const server = startConsole(router, { port });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    await new Promise((r) => squatter.close(r));
+    await router.stop();
+    p.cleanup();
+  });
+  assert.equal(await server.ready, port);
+  const r = await cli(["config-key", "--config", p.configPath]);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /^owner\.\d+\.[A-Za-z0-9_-]+$/);
+  assert.equal(r.err, `note: another program answers as localhost:${port} on this machine. Paste this key only at http://127.0.0.1:${port}`);
+});
+
 test("a lock that isn't Worker Bee's own is not believed: nothing goes where it points, and nothing is saved behind a router's back", { skip: process.platform === "win32" }, async () => {
   const p = project({ config: { destinations: { hook: { type: "webhook", url: "${HOOK_URL}" } } } });
   // Whoever put the lock there would like the key, the pass and the value.
@@ -846,6 +871,10 @@ test("a lock that isn't Worker Bee's own is not believed: nothing goes where it 
   const plant = {
     "it belongs to another user": () => { writeFileSync(lock, text, { mode: 0o600 }); process.getuid = () => me() + 1; },
     "it is a link to a file somewhere else": () => { process.getuid = me; rmSync(lock, { force: true }); writeFileSync(elsewhere, text, { mode: 0o600 }); symlinkSync(elsewhere, lock); },
+    // A file of the user's own that anyone may write, given the lock's name as a second name.
+    "it is a second name for another file": () => { rmSync(lock, { force: true }); linkSync(elsewhere, lock); },
+    // Opening a pipe waits for someone to write into it: a command must not be held by that.
+    "it is a pipe nobody writes into": () => { rmSync(lock, { force: true }); execFileSync("mkfifo", [lock]); },
   };
   const run = (args, options) => cli([...args, "--config", p.configPath], options);
   const secret = "made-up-private-value-123";
@@ -869,8 +898,19 @@ test("a lock that isn't Worker Bee's own is not believed: nothing goes where it 
         assert.equal(r.out, "");
       }
     }
-    // The agents' bridge reads the same lock (a link, by now), and is told the same.
+    // The agents' bridge reads the same lock (a pipe, by now), and is told the same.
     await assert.rejects(bridge.call("worker_bee_get_config", {}), /isn't Worker Bee's own lock/);
+    // Asking whether it runs isn't held by the pipe either.
+    assert.match((await run(["status"])).out, /^Not running\./);
+    // A lock that is there and can't be read is the lock of a Worker Bee that someone else runs.
+    // That is said. It isn't taken for "not running", with the value then saved behind its back.
+    if (me() !== 0) {
+      rmSync(lock, { force: true });
+      writeFileSync(lock, text, { mode: 0o000 });
+      const r = await run(["secret", "set", "HOOK_URL"], { input: async () => secret });
+      assert.equal(r.code, 1);
+      assert.match(r.err, /router\.lock can't be read: Worker Bee runs here as another user\. Nothing was sent and nothing was saved\. Run this as the user Worker Bee runs as\.$/);
+    }
     assert.deepEqual(other.requests, []);
     assert.ok(!p.read(".env").includes(secret));
     assert.equal(p.read("bee-router.json"), before);

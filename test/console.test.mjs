@@ -8,7 +8,7 @@ import { createServer as listener } from "node:net";
 import { createHmac } from "node:crypto";
 import { readdirSync, existsSync } from "node:fs";
 import { createRouter } from "../src/router.mjs";
-import { startConsole } from "../src/console.mjs";
+import { startConsole, otherLocalhost } from "../src/console.mjs";
 import { accessFor } from "../src/editor.mjs";
 import { conv, sampleRaw, receiver, project, until, T0, ROOT, readFileSync, writeFileSync, mkdirSync, join } from "../test-support/helpers.mjs";
 
@@ -642,6 +642,11 @@ test("the console takes both of this machine's own addresses, and says so when a
     const [problem] = s.router.snapshot().status.problems;
     assert.equal(problem.title, `another program answers as localhost:${taken}`);
     assert.equal((await fetch(`http://127.0.0.1:${taken}/api/status`)).status, 200);
+
+    // Whichever of its own addresses the console holds, the other one is where "localhost" can also
+    // lead: a console on every IPv4 address holds 127.0.0.1 and not [::1]. One that listens
+    // somewhere else has no part in the name.
+    assert.deepEqual(["127.0.0.1", "::1", "0.0.0.0", "::", "192.0.2.7"].map(otherLocalhost), ["::1", "127.0.0.1", "::1", null, null]);
 
     // Closing the console lets go of both addresses.
     second.closeAllConnections();

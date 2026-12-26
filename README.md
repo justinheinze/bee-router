@@ -955,12 +955,14 @@ in words, `warnings`, and `needs`, the names of the private values the change st
 review the proposal in the console under **Settings → Advanced**, then apply it or dismiss it. The
 router keeps one proposal in memory for up to 30 minutes. Saving, reloading or restarting clears it.
 
-The review shows every changed setting as it is written, and says what the writing can hide. An
-address whose name is spelled with letters of another alphabet is also given in plain letters,
-which is where things would really go. So is an address that starts with the name of another place
-and an `@`. A word that mixes two alphabets, or has marks in it that can't be seen, is pointed
-out. A destination that would use a private value it was never given is named: one that another
-destination uses, or one from the environment Worker Bee was started in.
+The review shows every changed setting as it is written, and says what the writing can hide.
+Where an address leads is said in plain letters whenever that isn't what stands written in its
+place: a name spelled with letters of another alphabet, written in code or as one number, or put
+behind the name of another place and an `@`. An address whose place a `{{placeholder}}` fills in
+is said to have no fixed place. A word that mixes two alphabets, or has marks in it that can't be
+seen, is pointed out. A destination that would use a private value that didn't come with the
+change is named: one that is already set, in `.env` or in the environment Worker Bee was started
+in, or one that another destination uses.
 
 **Private values never go through the agent.** It writes `${NAME}`, or leaves a preset's private
 questions unanswered, and tells you the names from `needs`. You set them under **Destinations** in
@@ -979,10 +981,13 @@ decides where your recordings go and can run a program, so it is never saved wit
 agent is told which kind it has staged.
 
 `worker_bee_test_destination` sends one made-up item to a destination you have set up, for real.
+The agent is told whether it arrived and what the destination answered. Why it didn't, and where
+a file landed, can name a program or a folder on your machine: those you see in the console.
 
-Give this option only to agents you trust. Such an agent can move your conversations between the
-destinations you have, and set off a real delivery. It saves only what it staged itself: what a
-review-only agent has staged still waits for you. Keep credentials out of tool arguments.
+Give this option only to agents you trust. Such an agent can point any route at any destination
+you already have, one that only took alerts until then included, can remove routes, and can set
+off a real delivery. It saves only what it staged itself: what a review-only agent has staged
+still waits for you. Keep credentials out of tool arguments.
 
 ## Commands
 
@@ -1113,8 +1118,8 @@ you, on your machine or a private network. Don't put it on the internet.
 The name `localhost` leads to either of the machine's own two addresses, `127.0.0.1` and `[::1]`.
 Worker Bee takes both, so that no other program can answer under its name. If another program
 already had one of them when Worker Bee started, the log and the console say so, and so does an
-alert. Then open the console and call the interface by number, as `http://127.0.0.1:4747`, until
-that program is gone.
+alert, and `bee-router config-key` says it beside the key. Then open the console and call the
+interface by number, as `http://127.0.0.1:4747`, until that program is gone.
 
 ```sh
 curl -s http://127.0.0.1:4747/api/status
@@ -1244,7 +1249,8 @@ data/open-console.html               the pass "bee-router open" hands your brows
 
 Queued items hold transcripts. Keep the whole data folder private, including the lock and backup.
 The lock says where the commands send a key. A command refuses one that isn't Worker Bee's own: a
-lock that belongs to another user, or that is a link to another file.
+lock that belongs to another user, or that is a link or a second name for another file. When
+other users can change the folder, Worker Bee says so in its log each time it starts.
 On macOS and Linux, Worker Bee creates the folder for you only (0700). On Windows, keep it inside your user profile folder.
 
 ## Before you point it at something

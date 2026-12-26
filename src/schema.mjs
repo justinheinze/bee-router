@@ -22,6 +22,8 @@ export function check(value, s, path = "") {
     return [...check(value, schema.definitions[target], path), ...check(value, rest, path)];
   }
   const out = [];
+  // 1e999 is a number while it is read and null once it is written to a file.
+  if (typeof value === "number" && !Number.isFinite(value)) return [`${at}: is too large a number`];
   const typeOf = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : Number.isInteger(v) ? "integer" : typeof v);
   if (s.type) {
     const want = [].concat(s.type), have = typeOf(value);

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { OPEN_PAGE, accessFor, askRouter, checkRouter, reach, ticketFor } from "./editor.mjs";
 import { serveMcp } from "./config-mcp.mjs";
 import { VERSION } from "./version.mjs";
-import { locateConfig, loadConfig, normalize, inspect, writeJson, saveSettings, CONFIG_NAME } from "./config.mjs";
+import { locateConfig, loadConfig, normalize, inspect, writeJson, readPlainFile, saveSettings, CONFIG_NAME } from "./config.mjs";
 import { createRouter } from "./router.mjs";
 import { startConsole } from "./console.mjs";
 import { isLoginError } from "./bee.mjs";
@@ -269,9 +269,13 @@ export async function main(argv, {
         out(HELP);
         return 0;
 
-      case "config-key":
-        out(accessFor(load({ warnings: false }), "owner").token);
+      case "config-key": {
+        const access = accessFor(load({ warnings: false }), "owner");
+        out(access.token);
+        // The key opens everything, so it is said where not to paste it.
+        if (access.taken) err(`note: another program answers as localhost:${access.port} on this machine. Paste this key only at http://${reach(access.host)}:${access.port}`);
         return 0;
+      }
       case "mcp":
         if (rest.length !== 1) throw new UsageError("Use bee-router mcp [--config <file>] [--allow-write]");
         await serveMcp(load({ warnings: false }), Boolean(flags["allow-write"]));
@@ -841,7 +845,7 @@ export async function main(argv, {
         const snap = createRouter(loaded, { echo: false }).snapshot();
         let running = null;
         try {
-          const held = JSON.parse(readFileSync(join(loaded.dataDir, "router.lock"), "utf8"));
+          const held = JSON.parse(readPlainFile(join(loaded.dataDir, "router.lock")));
           try { process.kill(held.pid, 0); running = held.pid; } catch (e) { if (e.code === "EPERM") running = held.pid; }
         } catch {}
         if (flags.json) {

@@ -599,6 +599,9 @@ test("an agent that may save can also send a test, which writes for real", async
   const files = readdirSync(join(p.dir, "notes"));
   assert.equal(files.length, 1);
   assert.match(p.read("notes", files[0]), /Northwind Logistics/);
+  // Where the note landed on this machine is the owner's to see, not the agent's.
+  assert.equal(sent.link, undefined);
+  assert.ok(!JSON.stringify(sent).includes(p.dir));
   await assert.rejects(agent.call("worker_bee_test_destination", { name: "notes", type: "email" }), /isn't one of conversation, todo/);
 
   // What it stages says who saves it. A destination is the owner's, and stays staged for them.
@@ -710,12 +713,21 @@ test("an agent is told which private value a destination waits for, and never a 
     ]);
     assert.ok(!JSON.stringify([health, read]).includes("Private Folder"));
   }
+  // A test an agent may send says as much, and no more: whether it arrived, and which private value is missing.
+  const writer = accessFor(s.loaded, "writer").token;
+  const tried = await s.editor({ action: "test_destination", name: "tool" }, { key: writer });
+  assert.deepEqual([tried.delivered, tried.error], [false, `It didn't go through. The owner sees why in the console under Destinations, or with "bee-router destination test".`]);
+  const waiting = await s.editor({ action: "test_destination", name: "hook" }, { key: writer });
+  assert.deepEqual([waiting.delivered, waiting.missing, waiting.error], [false, "HOOK_URL", `HOOK_URL isn't set. The owner sets it in the console under Destinations, or with "bee-router secret set HOOK_URL".`]);
+  assert.ok(!JSON.stringify([tried, waiting]).includes("Private Folder"));
+  // The owner is told why.
+  assert.match((await s.editor({ action: "test_destination", name: "tool" })).error, /the folder ~\/Private Folder\/clients isn't there/);
 });
 
 test("the review says where an address really leads, and when a destination would use a value it was never given", async t => {
   const p = project({ config: {
     destinations: { notes: { type: "file", dir: "notes" }, docs: { type: "webhook", url: "https://docs.example.com/hook", headers: { Authorization: "Bearer ${DOCS_TOKEN}" } } },
-  }, env: { DOCS_TOKEN: "private-setting-123" } });
+  }, env: { DOCS_TOKEN: "private-setting-123", LEFTOVER_TOKEN: "private-leftover-456" } });
   // Worker Bee's own environment holds more than what was set for it.
   const loaded = loadConfig(p.configPath, { processEnv: { GITHUB_TOKEN: "made-up-github-token" } });
   const router = createRouter(loaded, { echo: false });
@@ -745,7 +757,7 @@ test("the review says where an address really leads, and when a destination woul
   const lookalike = "https://docs.ex\u0430mple.com/hook";
   const staged = await agent({ action: "propose", base, edits: [
     { path: ["destinations", "docs", "url"], value: lookalike },
-    { path: ["destinations", "leak"], value: { type: "webhook", url: "https://hooks.example.net/in", headers: { A: "${GITHUB_TOKEN}", B: "${DOCS_TOKEN}" } } },
+    { path: ["destinations", "leak"], value: { type: "webhook", url: "https://hooks.example.net/in", headers: { A: "${GITHUB_TOKEN}", B: "${DOCS_TOKEN}", C: "${LEFTOVER_TOKEN}" } } },
     { path: ["destinations", "notes", "dir"], value: "notes\u202Etxt.exe" },
     // The name of one place, written in front of another: only what follows the @ is where it goes.
     { path: ["destinations", "front"], value: { type: "webhook", url: "https://docs.example.com@hooks.example.net/in" } },
@@ -757,20 +769,58 @@ test("the review says where an address really leads, and when a destination woul
     "destinations.front.url: the address leads to hooks.example.net. What stands before the @ in it is a name to sign in with, not the place it goes to.",
     "destinations.tool.run[0]: \"n\u043Ede\" has letters of two alphabets in one word (U+043E is not the usual letter), so it may not be the name it seems to be.",
     "destinations.tool.run[1]: it has marks that can't be seen, so it may not be the name it seems to be.",
-    "leak would use ${GITHUB_TOKEN}, which nobody set for Worker Bee: it comes from the environment Worker Bee was started in. Its value would go wherever leak sends things.",
+    "leak would use ${GITHUB_TOKEN}, a value from the environment Worker Bee was started in. Its value would go wherever leak sends things.",
     "leak would use ${DOCS_TOKEN}, the private value of docs. Its value would go wherever leak sends things.",
+    // One that is in the .env file and that no destination uses is still not this one's.
+    "leak would use ${LEFTOVER_TOKEN}, a private value that is already set. Its value would go wherever leak sends things.",
     "destinations.notes.dir: it has marks that change the order text is shown in, so it may not say what it seems to.",
     "destinations.docs.url: the address leads to docs.xn--exmple-4nf.com. That is its name in plain letters. As written, it has letters of another alphabet, which can look the same as the usual ones.",
   ];
   for (const told of [staged.warnings, seen.warnings]) for (const w of expected) assert.ok(told.includes(w), `${w}\n  not in\n  ${told.join("\n  ")}`);
   assert.ok(!JSON.stringify([staged, seen]).includes("made-up-github-token"));
 
-  // Nothing is said about what is plain: an ordinary address, a value of its own, private values
-  // to sign in with, another alphabet in a path, words of two alphabets side by side.
-  const plain = await agent({ action: "propose", base, edits: [
-    { path: ["destinations", "docs", "url"], value: "https://docs.example.org/hook/\u00fcber" },
-    { path: ["destinations", "more"], value: { type: "webhook", url: "https://${MORE_USER}:${MORE_TOKEN}@hooks.example.net/in", headers: { A: "${MORE_TOKEN}" } } },
-    { path: ["destinations", "notes", "dir"], value: "\u0417\u0430\u043C\u0435\u0442\u043A\u0438/Bee notes \u00fcber-\u0437\u0430\u043C\u0435\u0442\u043A\u0438" },
+  // Where an address leads is said whenever that isn't what stands written in its place, however it was done.
+  const another = "It is written another way here (in code, as a number, or with a gap in it), so check that this is the place you mean.";
+  const varies = "a {{placeholder}} stands in the name of the place this address leads to, so where it goes can differ with what is delivered.";
+  for (const [written, told] of [
+    ["http://%31%32%37%2E%30%2E%30%2E%31:8080/docs.example.com/hook", `the address leads to 127.0.0.1. ${another}`],
+    ["https://%65vil.example/docs.example.com/hook?ref=evil.example", `the address leads to evil.example. ${another}`],
+    ["http://2130706433:8080/docs.example.com/hook", `the address leads to 127.0.0.1. ${another}`],
+    ["https://docs.example.com\t.evil.example/hook", `the address leads to docs.example.com.evil.example. ${another}`],
+    ["https://docs.example.com%2Eevil.example/hook", `the address leads to docs.example.com.evil.example. ${another}`],
+    ["https://evil.example\\@docs.example.com/hook", `the address leads to evil.example. ${another}`],
+    ["http://{{zz|default:\"127.0.0.1\"}}:8080/docs.example.com/hook", varies],
+    ["https://docs.example.com{{zz|default:\".\"}}evil.example/hook", varies],
+    ["{{zz|default:\"https\"}}://evil.example/hook", varies],
+    ["{{zz|default:\"https://evil.example/hook\"}}", varies],
+  ]) {
+    const { warnings } = await agent({ action: "propose", base, edits: [{ path: ["destinations", "docs", "url"], value: written }] });
+    assert.ok(warnings.includes(`destinations.docs.url: ${told}`), `${JSON.stringify(written)}\n  ${warnings.join("\n  ")}`);
+  }
+  // Anywhere in the config, not only in a destination: the address alerts would send the owner to, a program's argument.
+  const elsewhere = await agent({ action: "propose", base, edits: [
+    { path: ["console", "url"], value: "https://box.t\u0430ilnet.example" },
+    { path: ["rules", "classifier"], value: { type: "command", run: ["node", "cl\u0430ssify.mjs"] } },
   ] });
-  assert.deepEqual(plain.warnings.filter(w => /would use|leads to|order text|can't be seen|two alphabets/.test(w)), []);
+  assert.ok(elsewhere.warnings.includes("console.url: the address leads to box.xn--tilnet-3nf.example. That is its name in plain letters. As written, it has letters of another alphabet, which can look the same as the usual ones."));
+  assert.ok(elsewhere.warnings.includes("rules.classifier.run[1]: \"cl\u0430ssify\" has letters of two alphabets in one word (U+0430 is not the usual letter), so it may not be the name it seems to be."));
+
+  // A very long word costs one look: a proposal can't hold the router up.
+  const began = Date.now();
+  await agent({ action: "propose", base, edits: [{ path: ["destinations", "tool"], value: { type: "command", run: ["node", "a".repeat(100_000), "\u0430".repeat(50_000)] } }] });
+  assert.ok(Date.now() - began < 2000, `it took ${Date.now() - began} ms`);
+
+  // Nothing is said about what is plain: an ordinary address in capitals, with a port or a
+  // placeholder after the place, a value of its own, private values to sign in with or for the
+  // place itself, another alphabet in a path, words of two alphabets side by side, and words for
+  // people in any writing.
+  const plain = await agent({ action: "propose", base, edits: [
+    { path: ["destinations", "docs", "url"], value: "https://Docs.Example.ORG:8443/hook/\u00fcber/{{id}}" },
+    { path: ["destinations", "docs", "body"], value: { url: "{{link}}", note: "see http://[::1]:8080/x and http://127.0.0.1/y" } },
+    { path: ["destinations", "more"], value: { type: "webhook", url: "https://${MORE_USER}:${MORE_TOKEN}@hooks.example.net/in", headers: { A: "${MORE_TOKEN}" } } },
+    { path: ["destinations", "other"], value: { type: "webhook", url: "https://${OTHER_HOST}/in" } },
+    { path: ["destinations", "notes", "dir"], value: "\u0417\u0430\u043C\u0435\u0442\u043A\u0438/Bee notes \u00fcber-\u0437\u0430\u043C\u0435\u0442\u043A\u0438" },
+    { path: ["about"], value: "\u0420\u0430\u0431\u043E\u0442\u0430, x\u0430y and a soft\u00ADhyphen" },
+  ] });
+  assert.deepEqual(plain.warnings.filter(w => /would use|leads to|order text|can't be seen|two alphabets|placeholder\}\} stands/.test(w)), []);
 });

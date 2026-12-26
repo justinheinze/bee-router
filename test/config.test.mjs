@@ -215,6 +215,16 @@ test("what the console may change: the rules and a few numbers, and nothing else
   const beside = applyPatch(byHand, { rules: { minWords: 9, schedules: [{ name: "Fair", route: "Work", from: "2027-01-05" }, ...byHand.rules.schedules] } });
   assert.deepEqual([beside.raw.rules.minWords, beside.raw.rules.schedules[1].note], [9, "by hand"]);
   assert.throws(() => applyPatch(byHand, { rules: { schedules: [{ ...byHand.rules.schedules[0], other: 1 }] } }), /rules\.schedules\[0\]\.other: isn't a setting here/);
+  // A number too large to write would be kept as null, and a text too long would make the file
+  // larger than a change to it can be checked at. Either would stop every later change.
+  assert.throws(() => applyPatch(raw, { rules: { minWords: 1e999 } }), /^Error: rules\.minWords: is too large a number$/);
+  assert.throws(() => applyPatch(raw, { rules: { tagWindowWords: Infinity } }), /rules\.tagWindowWords/);
+  assert.throws(() => applyPatch(raw, { about: "a".repeat(250_000) }), /^Error: That would make the configuration larger than 240 KiB/);
+  // A file that is already larger, by hand, can still be changed as long as it doesn't grow.
+  const large = { ...sampleRaw(), about: "a".repeat(250_000) };
+  assert.equal(applyPatch(large, { about: "short" }).raw.about, "short");
+  assert.equal(applyPatch(large, { rules: { minWords: 3 } }).raw.rules.minWords, 3);
+  assert.throws(() => applyPatch(large, { about: "a".repeat(250_001) }), /larger than 240 KiB/);
   // The retry numbers are numbers: what a form field holds is text until the page makes it one.
   for (const maxAttempts of [0, 2.5, "3", null]) assert.throws(() => applyPatch(raw, { delivery: { maxAttempts } }), /delivery\.maxAttempts: 1 or more/);
   for (const backoffSeconds of [[], [0], [60, "120"], [60, null], "60", 60]) assert.throws(() => applyPatch(raw, { delivery: { backoffSeconds } }), /delivery\.backoffSeconds: a list of waits in seconds/);

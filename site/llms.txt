@@ -143,7 +143,7 @@ By default, MCP runs in **review mode**: every change is added to one staged pro
 - `worker_bee_preview_config` — Low-level JSON path edits for advanced settings (`minWords`, `delivery`, `alerts`, `kinds`, etc.).
 - `worker_bee_schema` — Full JSON Schema for `bee-router.json`.
 - `worker_bee_apply_config` — Save the staged proposal, after the user has agreed, when it only changes routes and rules. One that changes a destination is refused and stays staged for the user (only enabled when started with `--allow-write`).
-- `worker_bee_test_destination` — Send one made-up item to a destination, for real. Ask the user first (only enabled when started with `--allow-write`).
+- `worker_bee_test_destination` — Send one made-up item to a destination, for real. Ask the user first. It says whether the item arrived; when it didn't, the user sees why in the console under Destinations (only enabled when started with `--allow-write`).
 
 Every tool that stages a change answers with `summary` (the change in plain words: tell the user what it says), `warnings`, and `needs` (the names of the private values the change still lacks).
 

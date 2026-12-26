@@ -52,6 +52,9 @@ const LOOPBACK = {
   "127.0.0.1": { other: "::1", table: "/proc/net/tcp", written: "0100007F" },
   "::1": { other: "127.0.0.1", table: "/proc/net/tcp6", written: "00000000000000000000000001000000" },
 };
+// Where else on this machine the name "localhost" can lead when the console listens on `bound`.
+// A console on every IPv4 address holds 127.0.0.1 and not [::1].
+export const otherLocalhost = (bound) => (bound === "0.0.0.0" ? "::1" : Object.hasOwn(LOOPBACK, bound) ? LOOPBACK[bound].other : null);
 
 // Serve strips client-supplied identity headers. On a shared machine a local process could
 // still connect directly and forge them. Check the connecting side of the loopback TCP pair
@@ -235,11 +238,11 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
       // `bee-router open` writes go there, and never by a name that could lead somewhere else.
       const bound = server.address()?.address ?? host;
       allowed.add(`${reach(bound)}:${actual}`.toLowerCase());
-      const other = Object.hasOwn(LOOPBACK, bound) ? LOOPBACK[bound].other : null;
+      const other = otherLocalhost(bound);
       // taken: the other loopback address, when another program has it.
       const ready = (taken = null) => {
         router.consoleReady(bound, actual, { taken });
-        router.log(`console at http://${!other ? host : taken ? reach(bound) : "localhost"}:${actual}`);
+        router.log(`console at http://${!Object.hasOwn(LOOPBACK, bound) ? host : taken ? reach(bound) : "localhost"}:${actual}`);
         resolve(actual);
       };
       if (!other) return ready();

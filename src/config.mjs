@@ -4,7 +4,7 @@
 // it (or in the environment). The data folder (queue, state, delivery log) is "data" beside the
 // config unless dataDir says otherwise.
 
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, realpathSync, unlinkSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, realpathSync, unlinkSync, openSync, fstatSync, closeSync, constants } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { parseEnvFile, setEnvValue } from "./template.mjs";
@@ -285,6 +285,23 @@ export function loadConfig(path, { processEnv = process.env } = {}) {
   return { path, dir, raw, cfg, env: settingsFrom(dir, processEnv), processEnv, dataDir: resolve(dir, expandHome(cfg.dataDir ?? "data")) };
 }
 
+/**
+ * A small file of Worker Bee's own, as text: null when there is none, and also when what stands
+ * under its name isn't an ordinary file. Never read through a link (what a link points at is
+ * somebody's choice of file), and never waited for (a pipe put there would hold whoever opens it).
+ */
+export function readPlainFile(path) {
+  let fd;
+  try { fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); }
+  catch { return null; }
+  try { return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : null; }
+  catch { return null; }
+  finally { closeSync(fd); }
+}
+
+/** As large as a config may be for a change to it to be checked. */
+export const CONFIG_LIMIT = 240 * 1024;
+
 export function writeJson(path, value, mode) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = join(dirname(path), `.${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2, 7)}.tmp`);
@@ -359,5 +376,10 @@ export function applyPatch(raw, patch) {
   const before = new Set(check(raw, schema).map(anywhere));
   const fresh = check(next, schema).filter((e) => !before.has(anywhere(e)));
   if (fresh.length) throw new Error(fresh.slice(0, 6).join("\n"));
+  // Nor does the file grow past what a later change to it could be checked at.
+  const size = (v) => Buffer.byteLength(JSON.stringify(v));
+  if (size(next) > CONFIG_LIMIT && size(next) > size(raw)) {
+    throw new Error("That would make the configuration larger than 240 KiB, and no change to it could be checked after that. Make what you are adding shorter.");
+  }
   return { raw: next, cfg };
 }

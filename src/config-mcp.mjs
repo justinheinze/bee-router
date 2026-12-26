@@ -146,7 +146,7 @@ function tools(write) {
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   }, {
     name: "worker_bee_test_destination",
-    description: "Send one made-up item to a destination, for real, to prove its address, program or folder works. Whatever is there acts on it: a file is written, an automation runs, an agent starts. Ask the owner first. It tests the saved configuration, not a staged proposal.",
+    description: "Send one made-up item to a destination, for real, to prove its address, program or folder works. Whatever is there acts on it: a file is written, an automation runs, an agent starts. Ask the owner first. It tests the saved configuration, not a staged proposal. You are told whether it arrived and what the destination answered; when it didn't arrive, the owner sees why in the console under Destinations.",
     inputSchema: fields({
       name: { type: "string", minLength: 1, description: "The destination to send to." },
       type: { type: "string", enum: ["conversation", "todo", "journal", "daily", "fact"], description: "Which made-up item. Default: one its routes take." },
