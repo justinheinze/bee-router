@@ -7,7 +7,8 @@ import { ROOT } from "./helpers.mjs";
 /** README.md and every recipe, as paths from the project's folder. */
 export const DOCS = ["README.md", ...readdirSync(join(ROOT, "recipes")).filter((f) => f.endsWith(".md")).sort().map((f) => `recipes/${f}`)];
 
-export const read = (doc) => readFileSync(join(ROOT, doc), "utf8");
+/** A doc's text, with Unix line ends whatever the checkout gave it (git on Windows hands out \r\n for some files). */
+export const read = (doc) => readFileSync(join(ROOT, doc), "utf8").replace(/\r\n/g, "\n");
 
 /** The fenced code blocks of a Markdown file: [{ lang, code, line }]. A block inside a list keeps no indent. */
 export function blocks(doc) {
