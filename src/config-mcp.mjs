@@ -19,10 +19,78 @@ const edit = fields({
 function tools(write) {
   const tools = [
     { name: "worker_bee_get_config", description: "Read active routing settings and version. Destinations show types and referenced variable names only. Do not write this view back.", inputSchema: fields({}), annotations: { readOnlyHint: true } },
+    { name: "worker_bee_status", description: "Check live Worker Bee health, stream connection, destination readiness (including missing .env variables), and pending/failed delivery counts. Returns no transcripts or secrets.", inputSchema: fields({}), annotations: { readOnlyHint: true } },
     { name: "worker_bee_schema", description: "Read the JSON Schema for the router config, including destination types and route fields.", inputSchema: fields({}), annotations: { readOnlyHint: true } },
     {
+      name: "worker_bee_upsert_route",
+      description: 'Create or update a complete route in one step and stage it for review in Settings → Config. Prefer this for natural-language requests like "Add an Ideas route triggered by \'bee idea\' that saves to ~/Ideas". Automatically preserves existing routes, merges tags/schedules/places, and sets rules.fallback when needed. Use ${NAME} for secrets, never raw credentials.',
+      inputSchema: fields({
+        base,
+        name: { type: "string", minLength: 1, description: 'Route name, e.g. "Ideas", "Work", or "Personal".' },
+        description: { type: "string", description: "Plain-English description of what belongs in this route (used by the AI classifier)." },
+        on: {
+          description: 'Item types to route: "conversation" (default), "todo", "journal", "daily", "fact", or an array of them.',
+          anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
+        },
+        destination: {
+          description: 'Existing destination name (e.g. "notes"), an array of names, or a new destination object with "name" and "type" (e.g. {"name":"ideas","type":"file","dir":"~/Ideas"}).',
+        },
+        tags: {
+          type: "array",
+          description: 'Spoken trigger phrases to add for this route, e.g. ["bee idea"] or [{"phrase":"bee prospect","kind":"prospect"}]. Merges with existing tags.',
+          items: { anyOf: [{ type: "string", minLength: 1 }, { type: "object" }] },
+        },
+        schedules: {
+          type: "array",
+          description: 'Time/date/venue schedules to add for this route, e.g. [{"name":"Work hours","days":["mon","tue","wed","thu","fri"],"hours":"09:00-17:00"}]. Merges with existing schedules.',
+          items: { type: "object" },
+        },
+        places: {
+          type: "array",
+          description: 'Saved locations to add for this route, e.g. [{"name":"Office","lat":37.7,"lng":-122.4,"radiusMeters":150,"mode":"hint"}]. Merges with existing places.',
+          items: { type: "object" },
+        },
+        fallback: {
+          description: 'Optional fallback route name for unmatched conversations, or null to skip unmatched conversations.',
+          anyOf: [{ type: "string" }, { type: "null" }],
+        },
+      }, ["base", "name"]),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    {
+      name: "worker_bee_delete_route",
+      description: "Stage removing a route and cleaning up any tags, schedules, places, quick buttons, or fallback references pointing to it.",
+      inputSchema: fields({
+        base,
+        name: { type: "string", minLength: 1, description: "Name of the route to remove." },
+        removeRules: { type: "boolean", description: "Default true: also remove tags, schedules, and places targeting this route." },
+        removeUnusedDestinations: { type: "boolean", description: "Default false: also delete destinations that are no longer used by any route or alert." },
+        fallback: {
+          description: "Optional replacement fallback route name (or null to skip) if the deleted route was the fallback.",
+          anyOf: [{ type: "string" }, { type: "null" }],
+        },
+      }, ["base", "name"]),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    {
+      name: "worker_bee_test_route",
+      description: "Simulate how a sample conversation or item would be routed under the staged proposal (default if one is pending) or active config. Use this after proposing a route to verify it matches as intended.",
+      inputSchema: fields({
+        type: { type: "string", enum: ["conversation", "todo", "journal", "daily", "fact"], description: "Item type to test. Default: conversation." },
+        title: { type: "string", description: "Sample short summary or title." },
+        summary: { type: "string", description: "Sample summary text." },
+        transcript: { type: "string", description: 'Sample spoken words (e.g. "Bee idea, add keyboard shortcuts to the dashboard").' },
+        at: { type: "string", description: 'Optional ISO timestamp for testing schedules, e.g. "2027-03-02T15:00:00Z".' },
+        lat: { type: "number", description: "Optional latitude for testing saved places." },
+        lng: { type: "number", description: "Optional longitude for testing saved places." },
+        address: { type: "string", description: "Optional address text." },
+        proposal: { type: "boolean", description: "Test against the staged proposal (default true when a proposal exists; false forces active config)." },
+      }, []),
+      annotations: { readOnlyHint: true },
+    },
+    {
       name: "worker_bee_preview_config",
-      description: 'Validate edits and stage one proposal in Settings → Config for 30 minutes. Replaces the previous proposal. No disk changes. Example edit: {"path":["rules","minWords"],"value":30}. Use \${NAME} references, never credentials.',
+      description: 'Low-level config patch: validate path edits and stage one proposal in Settings → Config for 30 minutes. Replaces the previous proposal. No disk changes. Example edit: {"path":["rules","minWords"],"value":30}. Use ${NAME} references, never credentials.',
       inputSchema: fields({ base, edits: { type: "array", minItems: 1, items: edit } }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
@@ -40,11 +108,23 @@ async function call(loaded, write, name, args) {
   if (name === "worker_bee_schema") return schema;
   const { host, port, token } = accessFor(loaded, write ? "writer" : "agent");
   const ip = ["::", "::1"].includes(host) ? "[::1]" : "127.0.0.1";
-  const action = name === "worker_bee_get_config" ? "read" : name === "worker_bee_preview_config" ? "propose" : "commit";
+  let payload;
+  if (name === "worker_bee_get_config") payload = { action: "read" };
+  else if (name === "worker_bee_status") payload = { action: "health" };
+  else if (name === "worker_bee_test_route") payload = { action: "test_route", proposal: args.proposal, input: args };
+  else if (name === "worker_bee_upsert_route") {
+    const { base: b, ...routeSpec } = args;
+    payload = { action: "upsert_route", base: b, routeSpec };
+  } else if (name === "worker_bee_delete_route") {
+    const { base: b, ...routeSpec } = args;
+    payload = { action: "delete_route", base: b, routeSpec };
+  } else if (name === "worker_bee_preview_config") payload = { action: "propose", base: args.base, edits: args.edits };
+  else payload = { action: "commit", base: args.base, id: args.id };
+
   const response = await fetch(`http://${ip}:${port}/api/editor`, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
     headers: { "Content-Type": "application/json", "X-Bee-Console": "1", "X-Worker-Bee-Key": token },
-    body: JSON.stringify({ action, base: args.base, edits: args.edits, id: args.id }),
+    body: JSON.stringify(payload),
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "The router refused the change.");

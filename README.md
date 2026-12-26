@@ -1,6 +1,6 @@
 # Worker Bee
 
-[Documentation](https://workerbee.marluni.com/) · [Recipes](#recipes) · [CLI reference](#commands) · [MIT License](LICENSE)
+[Documentation](https://workerbee.marluni.com/) · [Agent setup (`llms.txt`)](https://workerbee.marluni.com/llms.txt) · [Recipes](#recipes) · [CLI reference](#commands) · [MIT License](LICENSE)
 
 Sends what your [Bee](https://www.bee.computer) wearable records where it belongs.
 
@@ -29,6 +29,16 @@ you write, retries until the destination has it, and shows you what happened.
 ## Start
 
 Worker Bee saves your Bee conversations as notes or sends them to a webhook or agent. Try it with a sample note on your computer before signing in to Bee.
+
+### Easiest: let your AI agent set it up
+
+Not comfortable in the terminal? Open Claude Code, Codex, Cursor, or any AI coding agent on your computer and paste this:
+
+```prompt
+Set up Worker Bee on this computer using https://workerbee.marluni.com/llms.txt. Ask me a few plain-English questions about where I want my Bee recordings to go, then install it, walk me through signing in to Bee, configure my routes, and test it for me.
+```
+
+Your agent will fetch the [agent setup guide](https://workerbee.marluni.com/llms.txt), ask where you want your notes sent, handle the install and routing config, and verify it works. Or follow the manual steps below.
 
 ### Install Worker Bee
 
@@ -703,12 +713,16 @@ For another machine, use `ssh` as the command and
 On Windows, use `"command": "bee-router.cmd"` and a Windows path such as `"C:\\Users\\you\\bee\\bee-router.json"`.
 The server speaks MCP over standard input and output. It opens no additional network port.
 
-Try asking your agent to **propose skipping conversations shorter than 30 words**.
+Try asking your agent to **create a route called Ideas that catches conversations starting with “bee idea” and saves them as Markdown notes in ~/Ideas**, then **test it with a sample recording**.
 
 - `worker_bee_get_config` reads routing rules, including descriptions and saved places, plus destination types and setting names. It omits destination addresses, headers, program arguments and environment values. Use a client you trust with your routing information.
+- `worker_bee_status` checks live Bee stream status, destination readiness (including missing `.env` variables), and waiting/failed counts without exposing transcripts or secrets.
+- `worker_bee_upsert_route` creates or updates a complete route (and optional new destination) in one call, merging spoken `tags`, `schedules`, and `places` without wiping existing rules and preserving starter routes and fallback settings.
+- `worker_bee_delete_route` stages removing a route and cleaning up dangling tags, schedules, places, quick buttons, and fallback references.
+- `worker_bee_test_route` simulates how a sample recording (transcript, summary, timestamp, or location) routes under the staged proposal or active config so the agent can verify its work before you approve.
 - `worker_bee_schema` returns the JSON Schema for the configuration file.
-- `worker_bee_preview_config` takes the returned `version` as `base` and an `edits` list. Each entry sets a field, such as `{"path":["rules","minWords"],"value":30}`, or removes one with `"remove":true`. Replace lists as a whole. To set a fallback that skips, use `"value":null`.
-- Review the proposal in **Settings → Config**. You can dismiss it without saving. The router keeps one pending proposal in memory for up to 30 minutes. A new proposal replaces it. Saving, reloading or restarting clears it.
+- `worker_bee_preview_config` applies low-level path edits (`base` + `edits`, e.g. `{"path":["rules","minWords"],"value":30}`, or `"remove":true`). Replace lists as a whole. To set a fallback that skips, use `"value":null`.
+- Review any proposal in **Settings → Config**. You can dismiss it without saving. The router keeps one pending proposal in memory for up to 30 minutes. A new proposal replaces it. Saving, reloading or restarting clears it.
 
 By default the agent cannot apply changes. Adding `--allow-write` to the server arguments also
 enables `worker_bee_apply_config`, which takes the same `base` and the proposal’s `id`. Give this

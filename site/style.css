@@ -79,6 +79,7 @@ blockquote p:first-child { margin: 0 }
 code,pre { font: .9em/1.65 ui-monospace,"SF Mono",Menlo,Consolas,monospace }
 :not(pre) > code { padding: 2px 5px; background: var(--panel); border: 1px solid var(--rule); border-radius: 5px }
 .snippet { min-width: 0; background: var(--panel); border-radius: 12px; overflow: hidden }
+.snippet.prompt pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: .96rem; line-height: 1.55 }
 .snippet > div { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; padding: 2px 10px 2px 18px; border-bottom: 1px solid var(--rule); font-weight: 550; min-height: 40px }
 .os-tabs .os-panel + .os-panel { margin-top: 12px }
 .js .os-tabs { background: var(--panel); border-radius: 12px; overflow: hidden }

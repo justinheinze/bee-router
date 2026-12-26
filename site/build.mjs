@@ -69,8 +69,8 @@ function pagesFromSources() {
 
 function code(source, lang, label) {
   const names = {
-    sh: 'Terminal', powershell: 'Windows (PowerShell)', json: 'JSON',
-    jsonc: 'JSON with comments', js: 'JavaScript', python: 'Python', markdown: 'Markdown', yaml: 'YAML',
+    sh: 'Terminal', powershell: 'Windows (PowerShell)', prompt: 'Paste into your AI agent',
+    json: 'JSON', jsonc: 'JSON with comments', js: 'JavaScript', python: 'Python', markdown: 'Markdown', yaml: 'YAML',
   };
   // Match tokens before escaping so both display and copy preserve the exact source.
   const tokens = lang.startsWith('json') ? /"(?:\\.|[^"\\])*"|\/\/[^\n]*|\b(?:true|false|null|\d+)\b/g
@@ -84,7 +84,7 @@ function code(source, lang, label) {
     html += esc(source.slice(last, m.index)) + `<span class="${cls}">${esc(m[0])}</span>`;
     last = end;
   }
-  return `<div class="snippet"><div><span>${label || names[lang] || 'Example'}</span><button class="copy" hidden><svg viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 4V3H3v9h1"/></svg><span aria-live="polite">Copy</span></button></div><pre tabindex="0"><code>${html + esc(source.slice(last))}</code></pre></div>`;
+  return `<div class="snippet${lang === 'prompt' ? ' prompt' : ''}"><div><span>${label || names[lang] || 'Example'}</span><button class="copy" hidden><svg viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 4V3H3v9h1"/></svg><span aria-live="polite">Copy</span></button></div><pre tabindex="0"><code>${html + esc(source.slice(last))}</code></pre></div>`;
 }
 
 function codeGroup(unix, win) {
@@ -158,6 +158,7 @@ export function build(out) {
   }
   writeFileSync(join(out, 'search.js'), 'window.docs = ' + JSON.stringify(search) + ';\n');
   writeFileSync(join(out, 'CNAME'), 'workerbee.marluni.com\n');
+  copyFileSync(join(root, 'site/llms.txt'), join(out, 'llms.txt'));
   copyFileSync(join(root, 'src/icons/bee.svg'), join(out, 'bee.svg'));
   for (const file of ['style.css', 'docs.js']) copyFileSync(join(root, 'site', file), join(out, file));
   return pages.length;

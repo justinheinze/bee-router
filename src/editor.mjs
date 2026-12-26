@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { normalize, inspect, editableView, writeJson } from "./config.mjs";
 import { schema, check } from "./schema.mjs";
 import { references } from "./template.mjs";
+import { decide, decideSimple, destinationsOf, routesFor } from "./rules.mjs";
+import { TYPE_NAMES } from "./items.mjs";
 
 const lifetime = 30 * 60_000;
 const sign = (key, text) => createHmac("sha256", key).update(text).digest("base64url");
@@ -80,6 +82,230 @@ function forAgent(cfg) {
   };
 }
 
+const padHours = (h) => (typeof h === "string"
+  ? h.trim().replace(/^(\d):(\d\d)-(\d):(\d\d)$/, "0$1:$2-0$3:$4")
+      .replace(/^(\d):(\d\d)-(\d\d):(\d\d)$/, "0$1:$2-$3:$4")
+      .replace(/^(\d\d):(\d\d)-(\d):(\d\d)$/, "$1:$2-0$3:$4")
+  : h);
+
+const normPhrase = (s) => String(s ?? "").toLowerCase().trim().replace(/\s+/g, " ");
+
+/**
+ * High-level route builder for natural-language MCP calls.
+ * Preserves existing implicit routes on starter configs, merges tags/schedules/places instead of
+ * overwriting them, and sets rules.fallback automatically when going from 1 to 2+ conversation routes.
+ */
+function buildUpsertRoute(raw, cfg, spec) {
+  if (!object(spec) || typeof spec.name !== "string" || !spec.name.trim()) {
+    throw new Error("Provide a non-empty route name.");
+  }
+  const name = spec.name.trim();
+  const draft = structuredClone(raw);
+  draft.destinations = object(draft.destinations) ? draft.destinations : {};
+
+  // Starter configs omit "routes" (normalize() synthesizes Everything). Materialize it before
+  // adding a new route so the user's existing destination keeps working.
+  const prevConvRoutes = routesFor(cfg, "conversation");
+  if (!object(draft.routes) || !Object.keys(draft.routes).length) {
+    const existingTo = Object.keys(cfg.destinations).filter((d) => !cfg.alerts.to.includes(d));
+    draft.routes = existingTo.length && name !== "Everything" ? { Everything: { to: existingTo } } : {};
+  }
+
+  // Resolve destinations: existing names, { destination, kinds }, or inline { name, type, ... } definitions.
+  const existingRoute = draft.routes[name];
+  let toList = null;
+  if (spec.destination !== undefined) {
+    const items = Array.isArray(spec.destination) ? spec.destination : [spec.destination];
+    if (!items.length) throw new Error("destination: provide at least one destination name or definition.");
+    toList = [];
+    for (const item of items) {
+      if (typeof item === "string") {
+        toList.push(item);
+      } else if (object(item) && typeof item.type === "string") {
+        const destName = typeof item.name === "string" && item.name.trim() ? item.name.trim() : name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "dest";
+        const { name: _drop, kinds, ...destBody } = item;
+        draft.destinations[destName] = destBody;
+        toList.push(Array.isArray(kinds) && kinds.length ? { destination: destName, kinds } : destName);
+      } else if (object(item) && typeof item.destination === "string") {
+        toList.push(item);
+      } else {
+        throw new Error('destination: pass an existing destination name, or an object with "name" and "type" (e.g. { "name": "ideas", "type": "file", "dir": "~/Ideas" }).');
+      }
+    }
+  } else if (!existingRoute) {
+    throw new Error("New routes need a destination (an existing destination name or a new { name, type, ... } definition).");
+  }
+
+  const prevObj = object(existingRoute) ? existingRoute : existingRoute != null ? { to: existingRoute } : {};
+  const nextRoute = { ...prevObj };
+  if (toList) nextRoute.to = toList.length === 1 ? toList[0] : toList;
+  if (spec.description !== undefined) {
+    if (spec.description === null || spec.description === "") delete nextRoute.description;
+    else nextRoute.description = String(spec.description);
+  }
+  if (spec.on !== undefined) {
+    const on = (Array.isArray(spec.on) ? spec.on : [spec.on]).map(String);
+    nextRoute.on = on.length === 1 && on[0] === "conversation" ? undefined : on;
+    if (nextRoute.on === undefined) delete nextRoute.on;
+  }
+  draft.routes[name] = nextRoute;
+
+  // Merge tags, schedules, places cleanly without wiping existing rules.
+  const ensureRules = () => { if (!object(draft.rules)) draft.rules = {}; return draft.rules; };
+  if (Array.isArray(spec.tags) && spec.tags.length) {
+    const rules = ensureRules();
+    const list = Array.isArray(rules.tags) ? rules.tags.map((t) => structuredClone(t)) : [];
+    for (const rawTag of spec.tags) {
+      let phrases, kind;
+      if (typeof rawTag === "string") {
+        phrases = [rawTag.trim()].filter(Boolean);
+      } else if (object(rawTag)) {
+        const rawList = Array.isArray(rawTag.phrases) ? rawTag.phrases : rawTag.phrase != null ? [rawTag.phrase] : [];
+        phrases = rawList.map((p) => String(p ?? "").trim()).filter(Boolean);
+        if (rawTag.kind != null && rawTag.kind !== "") kind = String(rawTag.kind);
+      } else {
+        throw new Error('Each tag must be a phrase string or { "phrases": [...], "kind": "..." }.');
+      }
+      if (!phrases.length) throw new Error("Each tag needs at least one non-empty phrase.");
+      const sameKey = (t) => t?.route === name && !t?.skip && (t?.kind ?? null) === (kind ?? null);
+      const existing = list.find(sameKey);
+      if (existing && Array.isArray(existing.phrases)) {
+        for (const p of phrases) {
+          if (!existing.phrases.some((e) => normPhrase(e) === normPhrase(p))) existing.phrases.push(p);
+        }
+      } else {
+        list.push({ phrases, route: name, ...(kind ? { kind } : {}) });
+      }
+    }
+    rules.tags = list;
+  }
+  if (Array.isArray(spec.schedules) && spec.schedules.length) {
+    const rules = ensureRules();
+    const list = Array.isArray(rules.schedules) ? [...rules.schedules] : [];
+    for (const rawSched of spec.schedules) {
+      if (!object(rawSched) || typeof rawSched.name !== "string" || !rawSched.name.trim()) throw new Error("Each schedule needs a name.");
+      const entry = { ...rawSched, name: rawSched.name.trim(), route: name };
+      if (entry.hours != null) entry.hours = padHours(entry.hours);
+      const idx = list.findIndex((s) => s?.name === entry.name);
+      if (idx >= 0) list[idx] = entry; else list.push(entry);
+    }
+    rules.schedules = list;
+  }
+  if (Array.isArray(spec.places) && spec.places.length) {
+    const rules = ensureRules();
+    const list = Array.isArray(rules.places) ? [...rules.places] : [];
+    for (const rawPlace of spec.places) {
+      if (!object(rawPlace) || typeof rawPlace.name !== "string" || !rawPlace.name.trim()) throw new Error("Each place needs a name.");
+      const entry = { ...rawPlace, name: rawPlace.name.trim(), route: name };
+      const idx = list.findIndex((p) => p?.name === entry.name);
+      if (idx >= 0) list[idx] = entry; else list.push(entry);
+    }
+    rules.places = list;
+  }
+
+  // Fallback handling: explicit value wins; otherwise when expanding from 1 -> 2+ conversation routes,
+  // default fallback to the existing conversation route so routing never fails validation.
+  if (spec.fallback !== undefined) {
+    ensureRules().fallback = spec.fallback;
+  } else {
+    const nextConvRoutes = routesFor(normalize(draft), "conversation");
+    if (nextConvRoutes.length > 1 && (!object(draft.rules) || draft.rules.fallback === undefined)) {
+      const keep = prevConvRoutes.find((r) => nextConvRoutes.includes(r)) ?? nextConvRoutes[0];
+      ensureRules().fallback = keep;
+    }
+  }
+  return draft;
+}
+
+/** High-level route removal that cleans up dangling tags, schedules, places, quick buttons, and fallback. */
+function buildDeleteRoute(raw, cfg, spec) {
+  if (!object(spec) || typeof spec.name !== "string" || !spec.name.trim()) {
+    throw new Error("Provide the route name to delete.");
+  }
+  const name = spec.name.trim();
+  const draft = structuredClone(raw);
+  if (!object(draft.routes) || !Object.hasOwn(draft.routes, name)) {
+    throw new Error(`Route "${name}" isn't defined in the config.`);
+  }
+  const destsOf = (r) => {
+    const t = object(r) ? r.to : r;
+    return (Array.isArray(t) ? t : t ? [t] : []).map((x) => (typeof x === "string" ? x : x?.destination)).filter(Boolean);
+  };
+  const removedDests = destsOf(draft.routes[name]);
+  delete draft.routes[name];
+
+  if (spec.removeRules !== false && object(draft.rules)) {
+    for (const listKey of ["tags", "schedules", "places"]) {
+      if (Array.isArray(draft.rules[listKey])) {
+        draft.rules[listKey] = draft.rules[listKey].filter((x) => x?.route !== name);
+      }
+    }
+  }
+  if (object(draft.console) && Array.isArray(draft.console.quick)) {
+    draft.console.quick = draft.console.quick.filter((q) => q?.route !== name);
+  }
+  if (spec.removeUnusedDestinations === true && object(draft.destinations)) {
+    const used = new Set([
+      ...Object.values(draft.routes).flatMap(destsOf),
+      ...(Array.isArray(draft.alerts?.to) ? draft.alerts.to : draft.alerts?.to ? [draft.alerts.to] : []),
+    ]);
+    for (const d of removedDests) if (!used.has(d)) delete draft.destinations[d];
+  }
+
+  const remainingConv = routesFor(normalize(draft), "conversation");
+  if (spec.fallback !== undefined) {
+    if (!object(draft.rules)) draft.rules = {};
+    draft.rules.fallback = spec.fallback;
+  } else if (object(draft.rules) && draft.rules.fallback === name) {
+    draft.rules.fallback = remainingConv.length === 1 ? remainingConv[0] : null;
+  }
+  return draft;
+}
+
+/** Deterministic dry-run of routing rules (active config or pending proposal) for an agent to verify its work. */
+async function simulateRoute(targetCfg, input) {
+  const type = String(input?.type ?? "conversation");
+  if (!TYPE_NAMES.includes(type)) throw new Error(`type must be one of ${TYPE_NAMES.join(", ")}.`);
+  if (type !== "conversation") {
+    const routes = decideSimple(type, targetCfg);
+    const destinations = [...new Set(routes.flatMap((r) => destinationsOf(targetCfg, r, null)))];
+    return { type, routes, route: routes[0] ?? null, kind: null, skip: routes.length ? null : `no route takes ${type}`, why: routes.length ? `every ${type}` : "no route matches this type", destinations };
+  }
+  const nowMs = input?.at ? Date.parse(input.at) : Date.now();
+  if (!Number.isFinite(nowMs)) throw new Error('at: provide a valid ISO timestamp (e.g. "2027-03-02T14:30:00Z").');
+  const text = String(input?.transcript ?? input?.summary ?? input?.title ?? "").trim();
+  const c = {
+    id: 0,
+    start_time: nowMs - 60_000,
+    end_time: nowMs,
+    state: "COMPLETED",
+    short_summary: String(input?.title ?? (text.slice(0, 80) || "Sample conversation")),
+    summary: String(input?.summary ?? text),
+    primary_location: input?.lat != null && input?.lng != null
+      ? { latitude: Number(input.lat), longitude: Number(input.lng), address: String(input?.address ?? "") }
+      : input?.address ? { address: String(input.address) } : null,
+    transcriptions: text ? [{ id: 1, realtime: false, utterances: [{ id: 1, spoken_at: nowMs - 30_000, speaker: "User", text }] }] : [],
+  };
+  // Use a stub classifier so simulation is instant & offline, while reporting if the real classifier would be called.
+  let wouldAskClassifier = false;
+  const classifier = targetCfg.rules.classifier?.type && targetCfg.rules.classifier.type !== "none"
+    ? async () => { wouldAskClassifier = true; return null; }
+    : null;
+  const r = await decide(c, { cfg: targetCfg, classifier, nowMs });
+  const kind = r.kind ?? r.kindHint ?? null;
+  const destinations = r.skip ? [] : destinationsOf(targetCfg, r.route, kind);
+  return {
+    type,
+    route: r.route ?? null,
+    kind,
+    skip: r.skip ?? null,
+    why: r.why ?? null,
+    wouldAskClassifier,
+    destinations,
+    words: r.words,
+  };
+}
+
 export function createEditor(loaded, current, save) {
   const key = randomBytes(32).toString("base64url");
   const backup = join(loaded.dataDir, "config.previous.json");
@@ -98,13 +324,27 @@ export function createEditor(loaded, current, save) {
     return Boolean(proposal);
   }
 
-  function request(role, body) {
-    const { raw, cfg, fileChanged, env } = current();
+  async function request(role, body) {
+    const { raw, cfg, fileChanged, env, health } = current();
     if (fileChanged) throw conflict("The file changed on disk. Reload the router before editing.");
     const version = sign(key, JSON.stringify(raw));
     const owner = role === "owner";
     if (proposal && (proposal.base !== version || proposal.expires <= Date.now())) proposal = null;
     if (owner && body.action === "status") return { version, proposal: proposal?.id };
+    if (body.action === "health") {
+      return {
+        version,
+        canApply: role === "writer" || owner,
+        pendingConfig: Boolean(proposal),
+        ...(health ? health() : {}),
+      };
+    }
+    if (body.action === "test_route") {
+      const useProposal = body.proposal === true || (body.proposal !== false && Boolean(proposal));
+      const targetCfg = useProposal && proposal ? normalize(proposal.draft) : cfg;
+      const result = await simulateRoute(targetCfg, body.input ?? {});
+      return { tested: useProposal && proposal ? "proposal" : "active", ...result };
+    }
     if (body.action === "read") {
       return owner ? { version, config: raw, hasBackup: existsSync(backup), proposal: proposal?.id }
         : { version, config: forAgent(cfg), canApply: role === "writer" };
@@ -115,7 +355,10 @@ export function createEditor(loaded, current, save) {
       return { dismissed: true };
     }
     let draft;
+    const isPropose = ["propose", "upsert_route", "delete_route"].includes(body.action);
     if (body.action === "propose" && !owner) draft = patched(raw, body.edits);
+    else if (body.action === "upsert_route" && !owner) draft = buildUpsertRoute(raw, cfg, body.routeSpec);
+    else if (body.action === "delete_route" && !owner) draft = buildDeleteRoute(raw, cfg, body.routeSpec);
     else if (body.action === "restore" && owner) draft = JSON.parse(readFileSync(backup, "utf8"));
     else if ((body.action === "review" && owner) || (body.action === "commit" && role === "writer")) {
       if (!proposal || body.id !== proposal.id || (!owner && !proposal.writable)) {
@@ -153,7 +396,7 @@ export function createEditor(loaded, current, save) {
       }
     }
     const proof = sign(key, version + JSON.stringify(draft));
-    if (body.action === "propose") {
+    if (isPropose) {
       if (!changes.length) throw new Error("No settings would change.");
       proposal = { id: randomBytes(16).toString("hex"), base: version, draft, writable: role === "writer", expires: Date.now() + lifetime };
       return { id: proposal.id, expires: proposal.expires, changes: changes.map(c => c.path), warnings, saved: false };

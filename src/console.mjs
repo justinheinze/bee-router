@@ -136,7 +136,7 @@ export function startConsole(router, { host = "127.0.0.1", port = 4747, allowHos
         // Never upgrade a supplied grant, including a review-only MCP token.
         const role = await ownerRole();
         if (!role) return send(401, { error: "Invalid or expired key. Run bee-router config-key again." });
-        return send(200, router.editor.request(role, input));
+        return send(200, await router.editor.request(role, input));
       }
       const body = await readBody(req);
 

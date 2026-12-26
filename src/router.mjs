@@ -1063,7 +1063,27 @@ export function createRouter(loaded, {
     if (streamTypes().join(",") !== before) restartStream();
   }
 
-  const editor = createEditor(loaded, () => ({ raw, cfg, env, fileChanged: fileChanged() }), saveConfig);
+  function healthSummary() {
+    const dests = (status.destinations.length ? status.destinations : refreshDestinations())
+      .map((d) => ({ name: d.name, type: d.type, ready: d.ready, detail: d.ready ? "ready" : d.detail }));
+    const readyNames = new Set(dests.filter((d) => d.ready).map((d) => d.name));
+    let waitingCount = 0, failedCount = 0;
+    for (const name of list(paths.queue)) waitingCount += jobFiles(join(paths.queue, name)).length;
+    for (const name of list(paths.failed)) failedCount += jobFiles(join(paths.failed, name)).length;
+    return {
+      stream: status.stream,
+      problems: status.problems.map((p) => ({ key: p.key, title: p.title, since: p.since })),
+      destinations: dests,
+      routes: Object.keys(cfg.routes).map((name) => {
+        const to = [...new Set(cfg.routes[name].to.map((t) => (typeof t === "string" ? t : t.destination)))];
+        return { name, on: cfg.routes[name].on, to, ready: to.every((n) => readyNames.has(n)), missing: to.filter((n) => !readyNames.has(n)) };
+      }),
+      waitingCount,
+      failedCount,
+    };
+  }
+
+  const editor = createEditor(loaded, () => ({ raw, cfg, env, fileChanged: fileChanged(), health: healthSummary }), saveConfig);
 
   /** Reads the config file and its .env again (after an edit by hand). */
   function reload() {

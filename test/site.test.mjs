@@ -41,6 +41,8 @@ test("docs navigation, anchors, assets and search targets resolve under a projec
   assert.match(files.get("index.html"), /npm\.cmd/);
   assert.match(files.get("index.html"), /bee-router\.cmd/);
   assert.equal(files.get("CNAME")?.trim(), "workerbee.marluni.com");
+  assert.match(files.get("llms.txt") ?? "", /worker_bee_upsert_route/);
+  assert.match(files.get("index.html"), /llms\.txt/);
 });
 
 test("every published CLI and recipe example copies exactly as written", t => {

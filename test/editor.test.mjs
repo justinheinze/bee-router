@@ -114,7 +114,9 @@ test("edits in the regular forms and external file changes invalidate previews",
 test("stdio MCP defaults to review, withholds addresses, secrets and commands, and supports dismissal", async t => {
   const { request, p, client, loaded, router } = await setup(t);
   const agent = await client();
-  assert.equal((await agent.tools()).length, 3);
+  const agentTools = await agent.tools();
+  assert.equal(agentTools.length, 7);
+  assert.ok(!agentTools.some(x => x.name === "worker_bee_apply_config"));
   const view = await agent.call("worker_bee_get_config", {});
   assert.equal(view.canApply, false);
   assert.deepEqual(view.config.destinations.docs, { type: "webhook", settings: ["DOCS_TOKEN"] });
@@ -147,7 +149,9 @@ test("trusted stdio can only commit a current writable proposal, preserving unch
   const { version: base } = await agent.call("worker_bee_get_config", {});
   const preview = edits => agent.call("worker_bee_preview_config", { base, edits });
   const apply = id => agent.call("worker_bee_apply_config", { base, id });
-  assert.equal((await agent.tools()).length, 4);
+  const writeTools = await agent.tools();
+  assert.equal(writeTools.length, 8);
+  assert.ok(writeTools.some(x => x.name === "worker_bee_apply_config"));
   for (const path of [["__proto__", "x"], ["rules", "tags", "0"], ["unknown"], ["constructor"]]) {
     await assert.rejects(preview([{ path, value: 1 }]));
   }
@@ -169,4 +173,99 @@ test("trusted stdio can only commit a current writable proposal, preserving unch
   assert.deepEqual(saved.destinations.docs.headers, loaded.raw.destinations.docs.headers);
   assert.equal(router.snapshot().pendingConfig, false);
   await assert.rejects(apply(next.id), /changed/);
+});
+
+test("high-level MCP tools create, test, update, and delete routes cleanly from a starter config", async t => {
+  const starter = { destinations: { notes: { type: "file", dir: "notes" } } };
+  const p = project({ config: starter });
+  const loaded = p.load();
+  const router = createRouter(loaded, { echo: false });
+  router.lock();
+  router.init();
+  const server = startConsole(router, { port: 0 });
+  const port = await server.ready;
+  const agent = new McpClient(process.execPath, [BIN, "mcp", "--config", p.configPath, "--allow-write"]);
+  await agent.open(5000);
+  t.after(async () => {
+    await agent.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await router.stop();
+    p.cleanup();
+  });
+
+  // 1. Check live status via MCP
+  const st = await agent.call("worker_bee_status", {});
+  assert.equal(st.canApply, true);
+  assert.equal(st.destinations[0].name, "notes");
+  assert.equal(st.destinations[0].ready, true);
+
+  // 2. Add a brand-new Ideas route with inline destination, spoken tag, and unpadded schedule hours
+  //    from a starter config that had no explicit routes or fallback.
+  const cfg1 = await agent.call("worker_bee_get_config", {});
+  const staged = await agent.call("worker_bee_upsert_route", {
+    base: cfg1.version,
+    name: "Ideas",
+    description: "Product and project ideas",
+    destination: { name: "ideas", type: "file", dir: "ideas" },
+    tags: ["bee idea"],
+    schedules: [{ name: "Brainstorm", days: ["mon", "tue", "wed", "thu", "fri"], hours: "9:00-10:00" }],
+  });
+  assert.equal(staged.saved, false);
+  assert.ok(staged.id);
+
+  // 3. Test routing against the staged proposal BEFORE applying!
+  const hitTag = await agent.call("worker_bee_test_route", {
+    transcript: "Bee idea, we should add keyboard shortcuts to the dashboard right away",
+    proposal: true,
+  });
+  assert.equal(hitTag.tested, "proposal");
+  assert.equal(hitTag.route, "Ideas");
+  assert.deepEqual(hitTag.destinations, ["ideas"]);
+
+  const hitFallback = await agent.call("worker_bee_test_route", {
+    transcript: "Picked up groceries and talked about dinner plans for tonight",
+    at: "2027-03-07T18:00:00Z", // Sunday outside Brainstorm schedule
+    proposal: true,
+  });
+  assert.equal(hitFallback.route, "Everything");
+  assert.deepEqual(hitFallback.destinations, ["notes"]);
+
+  // Active config hasn't changed yet.
+  const activeBefore = await agent.call("worker_bee_test_route", {
+    transcript: "Bee idea, add shortcuts",
+    proposal: false,
+  });
+  assert.equal(activeBefore.tested, "active");
+  assert.equal(activeBefore.route, "Everything");
+
+  // 4. Apply proposal and verify normalized schedule hours, preserved Everything route, and auto fallback.
+  const applied = await agent.call("worker_bee_apply_config", { base: cfg1.version, id: staged.id });
+  assert.equal(applied.saved, true);
+  const disk = p.json("bee-router.json");
+  assert.deepEqual(disk.routes.Everything, { to: ["notes"] });
+  assert.equal(disk.rules.fallback, "Everything");
+  assert.equal(disk.rules.schedules[0].hours, "09:00-10:00");
+
+  // 5. Merge a second spoken tag onto Ideas without wiping the first tag.
+  const addTag = await agent.call("worker_bee_upsert_route", {
+    base: applied.version,
+    name: "Ideas",
+    tags: ["save idea"],
+  });
+  const applied2 = await agent.call("worker_bee_apply_config", { base: applied.version, id: addTag.id });
+  assert.deepEqual(p.json("bee-router.json").rules.tags, [{ phrases: ["bee idea", "save idea"], route: "Ideas" }]);
+
+  // 6. Cleanly delete the Ideas route (removing its tags, schedules, and unused destination).
+  const del = await agent.call("worker_bee_delete_route", {
+    base: applied2.version,
+    name: "Ideas",
+    removeUnusedDestinations: true,
+  });
+  await agent.call("worker_bee_apply_config", { base: applied2.version, id: del.id });
+  const afterDel = p.json("bee-router.json");
+  assert.equal(afterDel.routes.Ideas, undefined);
+  assert.equal(afterDel.destinations.ideas, undefined);
+  assert.deepEqual(afterDel.rules.tags, []);
+  assert.deepEqual(afterDel.rules.schedules, []);
 });
